@@ -310,7 +310,7 @@ textarea.field { padding: 10px 12px; min-height: 124px; resize: vertical; line-h
 .mode-panel { display: grid; gap: 8px; }
 .mode-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
 .seg-wide { display: flex; flex: 1 1 250px; max-width: 380px; }
-.seg-wide button { flex: 1 1 0; }
+.seg-wide button { flex: 1 1 0; padding: 4px 6px; line-height: 1.15; }
 
 /* ---------- Équipes fixes ---------- */
 .team-tools { display: grid; gap: 6px; }
@@ -321,6 +321,8 @@ textarea.field { padding: 10px 12px; min-height: 124px; resize: vertical; line-h
 .tcard-off .tno { color: var(--muted); }
 .tplayers { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .tstat { flex: none; font-size: 12.5px; color: var(--muted); white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+.tsplit { flex: none; margin-left: auto; min-height: 36px; padding: 6px 4px; font-size: 13.5px; }
+.tstat + .tsplit { margin-left: 0; }
 .free-box { display: grid; gap: 10px; }
 .free-box .btn { justify-self: start; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -737,7 +739,8 @@ function normSettings(s) {
     partnerWeight: clampInt(s.partnerWeight, 0, 100000, DEFAULTS.partnerWeight),
     opponentWeight: clampInt(s.opponentWeight, 0, 100000, DEFAULTS.opponentWeight),
     tries: clampInt(s.tries, 100, 20000, DEFAULTS.tries),
-    teamMode: s.teamMode === "fixed" ? "fixed" : "melee",
+    /* melee : tout au tirage ; fixed : équipes fixes ; hybrid : des paires fixes et les autres joueurs au tirage */
+    teamMode: s.teamMode === "fixed" || s.teamMode === "hybrid" ? s.teamMode : "melee",
     mixedTeams: s.mixedTeams === true,
     scoreFormat: SCORE_FORMATS.includes(Number(s.scoreFormat)) && s.scoreFormat !== null && s.scoreFormat !== "" ? Number(s.scoreFormat) : DEFAULTS.scoreFormat,
     finalFormat: FINAL_FORMATS.includes(s.finalFormat) ? s.finalFormat : DEFAULTS.finalFormat
@@ -812,7 +815,9 @@ function normalizeState(raw) {
           .filter(m => m && typeof m === "object")
           .map((m, j) => {
             const x = { court: clampInt(m.court, 1, 99, j + 1), a: idList(m.a, ok).slice(0, 2), b: idList(m.b, ok).slice(0, 2), sa: scoreVal(m.sa), sb: scoreVal(m.sb) };
-            if (tok.has(m.ta) && tok.has(m.tb) && m.ta !== m.tb) { x.ta = m.ta; x.tb = m.tb; }
+            /* Équipe de chaque côté ; en formule « fixes + tirage », un seul côté peut être une paire fixe */
+            if (tok.has(m.ta)) x.ta = m.ta;
+            if (tok.has(m.tb) && m.tb !== m.ta) x.tb = m.tb;
             return x;
           })
           .filter(m => m.a.length && m.a.length === m.b.length)
@@ -846,7 +851,7 @@ function teamsInPlay(st) {
   const used = new Set();
   st.rounds.forEach(r => {
     (r.rt || []).forEach(t => used.add(t));
-    r.matches.forEach(m => { if (m.ta) { used.add(m.ta); used.add(m.tb); } });
+    r.matches.forEach(m => { if (m.ta) used.add(m.ta); if (m.tb) used.add(m.tb); });
   });
   if (st.finals && st.finals.T) { used.add(st.finals.T.ta); used.add(st.finals.T.tb); }
   return used;
@@ -942,19 +947,26 @@ function shuffle(a, rnd) {
   return a;
 }
 
+/* Coût de rejouer avec le même partenaire (pc, poids fort) ou contre le même adversaire (oc) */
+function pairCosts(H, S) {
+  const wP = S.partnerWeight, wO = S.opponentWeight;
+  return {
+    pc: (a, b) => {
+      const k = pairKey(a, b), c = H.partner.get(k) || 0;
+      return c ? wP * c * c + (H.lastPartner.has(k) ? wP : 0) : 0;
+    },
+    oc: (a, b) => {
+      const k = pairKey(a, b), c = H.opp.get(k) || 0;
+      return c ? wO * c + (H.lastOpp.has(k) ? wO : 0) : 0;
+    }
+  };
+}
+
 /* Répartit des groupes de 4 en équipes : évite de rejouer avec le même partenaire (poids fort) ou contre les mêmes adversaires */
 function bestDoubles(ids, H, S, rnd) {
   const n = ids.length;
   if (n < 4) return [];
-  const wP = S.partnerWeight, wO = S.opponentWeight;
-  const pc = (a, b) => {
-    const k = pairKey(a, b), c = H.partner.get(k) || 0;
-    return c ? wP * c * c + (H.lastPartner.has(k) ? wP : 0) : 0;
-  };
-  const oc = (a, b) => {
-    const k = pairKey(a, b), c = H.opp.get(k) || 0;
-    return c ? wO * c + (H.lastOpp.has(k) ? wO : 0) : 0;
-  };
+  const { pc, oc } = pairCosts(H, S);
   const split = q => {
     const [a, b, c, d] = q;
     let best = null, bc = Infinity;
@@ -1002,6 +1014,7 @@ function bestDoubles(ids, H, S, rnd) {
 function generateRound(st, rnd) {
   rnd = rnd || Math.random;
   if (st.settings.teamMode === "fixed") return generateTeamRound(st, rnd);
+  if (st.settings.teamMode === "hybrid") return generateHybridRound(st, rnd);
   const S = st.settings;
   const active = st.players.filter(p => p.active).map(p => p.id);
   const f = planFormat(active.length, S.courts, S.fillSingles);
@@ -1176,6 +1189,156 @@ function generateTeamRound(st, rnd) {
   const round = { n: st.rounds.length + 1, rest: [].concat.apply([], rt.map(t => byId.get(t).p)), matches };
   if (rt.length) round.rt = rt;
   return round;
+}
+
+/* ===== Formule « fixes + tirage » ===== */
+/* T paires fixes complètes et P joueurs au tirage : combien de paires peuvent se reposer (rt) pour le format f.
+   Une paire fixe joue ou se repose au complet, et ne joue jamais de simple. */
+function hybridRests(T, P, f) {
+  const out = [];
+  for (let rt = 0; rt <= T; rt++) {
+    const rf = f.rest - 2 * rt;
+    if (rf < 0) break;
+    if (rf <= P && P - rf >= 2 * f.s && 2 * (T - rt) <= 4 * f.d) out.push(rt);
+  }
+  return out;
+}
+
+/* Format d'une manche : comme la mêlée, mais sans assez de joueurs au tirage pour le simple, le simple devient du repos */
+function hybridFormat(T, P, courts, fill) {
+  const f = planFormat(2 * T + P, courts, fill);
+  return f.s && !hybridRests(T, P, f).length ? { d: f.d, s: 0, rest: f.rest + 2 } : f;
+}
+
+/* Doubles entre paires fixes et joueurs du tirage. Un match oppose deux « blocs » : une paire fixe (t) ou deux joueurs
+   du tirage (t null), que l'on peut réassortir. Même coût et même recherche que bestDoubles. */
+function bestHybridDoubles(teams, free, H, S, rnd) {
+  const nBlocks = teams.length + free.length / 2;
+  if (nBlocks < 2) return [];
+  const { pc, oc } = pairCosts(H, S);
+  const opp = (A, B) => oc(A[0], B[0]) + oc(A[0], B[1]) + oc(A[1], B[0]) + oc(A[1], B[1]);
+  const evalMatch = (x, y) => {
+    if (x.t || y.t) return { cost: opp(x.p, y.p) + (x.t ? 0 : pc(x.p[0], x.p[1])) + (y.t ? 0 : pc(y.p[0], y.p[1])), s: [x, y] };
+    const [a, b] = x.p, [c, d] = y.p;
+    let best = null, bc = Infinity;
+    [[a, b, c, d], [a, c, b, d], [a, d, b, c]].forEach(([w, z, u, v]) => {
+      const cost = pc(w, z) + pc(u, v) + opp([w, z], [u, v]);
+      if (cost < bc) { bc = cost; best = [{ t: null, p: [w, z] }, { t: null, p: [u, v] }]; }
+    });
+    return { cost: bc, s: best };
+  };
+  const tBlocks = teams.map(t => ({ t: t.id, p: t.p.slice() }));
+  const nMatches = Math.floor(nBlocks / 2);
+  let best = null, bestCost = Infinity;
+  for (let k = 0; k < S.tries && bestCost > 0; k++) {
+    const fr = shuffle(free.slice(), rnd), blocks = tBlocks.slice();
+    for (let i = 0; i + 1 < fr.length; i += 2) blocks.push({ t: null, p: [fr[i], fr[i + 1]] });
+    shuffle(blocks, rnd);
+    const ms = [];
+    let cost = 0;
+    for (let i = 0; i + 1 < blocks.length; i += 2) {
+      const r = evalMatch(blocks[i], blocks[i + 1]);
+      cost += r.cost;
+      ms.push(r);
+      if (cost >= bestCost) break;
+    }
+    if (ms.length === nMatches && cost < bestCost) { bestCost = cost; best = ms; }
+  }
+  /* Recherche locale : échanger deux blocs, ou deux joueurs du tirage, entre deux matchs */
+  let improved = true, guard = 0;
+  while (improved && bestCost > 0 && guard++ < 200) {
+    improved = false;
+    for (let i = 0; i < best.length && !improved; i++) {
+      for (let j = i + 1; j < best.length && !improved; j++) {
+        const A = best[i].s, B = best[j].s;
+        const tryMove = (A2, B2) => {
+          const ra = evalMatch(A2[0], A2[1]), rb = evalMatch(B2[0], B2[1]);
+          const delta = ra.cost + rb.cost - best[i].cost - best[j].cost;
+          if (delta < 0) { bestCost += delta; best[i] = ra; best[j] = rb; improved = true; }
+        };
+        for (let x = 0; x < 2 && !improved; x++) {
+          for (let y = 0; y < 2 && !improved; y++) {
+            const A2 = A.slice(), B2 = B.slice();
+            A2[x] = B[y]; B2[y] = A[x];
+            tryMove(A2, B2);
+            if (improved || A[x].t || B[y].t) continue;
+            for (let u = 0; u < 2 && !improved; u++) {
+              for (let v = 0; v < 2 && !improved; v++) {
+                const xa = { t: null, p: A[x].p.slice() }, yb = { t: null, p: B[y].p.slice() };
+                const tmp = xa.p[u]; xa.p[u] = yb.p[v]; yb.p[v] = tmp;
+                const A3 = A.slice(), B3 = B.slice();
+                A3[x] = xa; B3[y] = yb;
+                tryMove(A3, B3);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return best.map(r => (rnd() < 0.5 ? r.s : [r.s[1], r.s[0]]));
+}
+
+/* Manche « fixes + tirage » : les paires fixes complètes jouent ensemble, les autres présents sont retirés au sort.
+   Repos à tour de rôle comme en mêlée ; une paire fixe se repose au complet. */
+function generateHybridRound(st, rnd) {
+  rnd = rnd || Math.random;
+  const S = st.settings;
+  const teams = activeTeams(st);
+  const inTeam = new Set([].concat.apply([], teams.map(t => t.p)));
+  const free = st.players.filter(p => p.active && !inTeam.has(p.id)).map(p => p.id);
+  const T = teams.length, P = free.length, n = 2 * T + P;
+  const f = hybridFormat(T, P, S.courts, S.fillSingles);
+  if (f.d + f.s === 0) {
+    throw new Error(n < 2 ? "Il faut au moins 2 joueurs présents."
+      : !S.fillSingles ? "Pas assez de joueurs pour un double. Ajoutez des joueurs ou autorisez les simples dans les réglages."
+      : "Il faut au moins 4 joueurs présents : une paire fixe ne joue pas de simple.");
+  }
+  const H = pairHistory(st);
+  const g = (m, k) => m.get(k) || 0;
+  const all = free.concat([...inTeam]);
+  const maxPlayed = Math.max.apply(null, all.map(id => g(H.played, id)));
+  const minRests = Math.min.apply(null, all.map(id => g(H.rests, id)));
+  const noise = new Map(all.map(id => [id, rnd() * 0.5]));
+  /* Plus c'est bas, plus le joueur doit se reposer : celui qui a le plus joué, puis le moins reposé, puis le repos le plus ancien */
+  const restCost = id => 1e6 * (maxPlayed - g(H.played, id)) + 1e3 * (g(H.rests, id) - minRests) + (H.lastRest.has(id) ? H.lastRest.get(id) + 1 : 0) + noise.get(id);
+  const tCost = t => restCost(t.p[0]) + restCost(t.p[1]);
+  const teamsBy = shuffle(teams.slice(), rnd).sort((x, y) => tCost(x) - tCost(y));
+  const freeBy = shuffle(free.slice(), rnd).sort((x, y) => restCost(x) - restCost(y));
+  let rt = 0, bc = Infinity;
+  hybridRests(T, P, f).forEach(r => {
+    const cost = teamsBy.slice(0, r).reduce((a, t) => a + tCost(t), 0) + freeBy.slice(0, f.rest - 2 * r).reduce((a, id) => a + restCost(id), 0);
+    if (cost < bc) { bc = cost; rt = r; }
+  });
+  const rf = f.rest - 2 * rt;
+  const rest = [].concat.apply([], teamsBy.slice(0, rt).map(t => t.p)).concat(freeBy.slice(0, rf));
+  let pool = shuffle(freeBy.slice(rf), rnd);
+  /* Simple : entre joueurs du tirage, ceux qui en ont le moins fait, sans rejouer le même adversaire */
+  const singles = [];
+  for (let k = 0; k < f.s; k++) {
+    pool.sort((x, y) => g(H.singles, x) - g(H.singles, y));
+    const first = pool[0];
+    let bj = 1, best = Infinity;
+    for (let j = 1; j < pool.length; j++) {
+      const c = g(H.singles, pool[j]) * 1000 + g(H.opp, pairKey(first, pool[j])) * (S.opponentWeight + 1) + rnd();
+      if (c < best) { best = c; bj = j; }
+    }
+    singles.push({ a: [first], b: [pool[bj]] });
+    pool = pool.filter((_, i) => i !== 0 && i !== bj);
+  }
+  const doubles = bestHybridDoubles(teamsBy.slice(rt), pool, H, S, rnd).map(s => {
+    const m = { a: s[0].p.slice(), b: s[1].p.slice() };
+    if (s[0].t) m.ta = s[0].t;
+    if (s[1].t) m.tb = s[1].t;
+    return m;
+  });
+  const matches = shuffle(doubles, rnd).concat(singles).map((m, i) => {
+    const x = { court: i + 1, a: m.a, b: m.b, sa: null, sb: null };
+    if (m.ta) x.ta = m.ta;
+    if (m.tb) x.tb = m.tb;
+    return x;
+  });
+  return { n: st.rounds.length + 1, rest, matches };
 }
 
 function computeTeamStandings(st) {
@@ -1361,6 +1524,11 @@ const FF = {
   general: { title: "Classement mixte", desc: "Une finale : 1er + 4e contre 2e + 3e du classement mixte, hommes et femmes confondus.", lead: "Finale du classement mixte : le 1er et le 4e contre le 2e et le 3e, hommes et femmes confondus." },
   team: { title: "Équipes", desc: "", lead: "Finale directe : la 1re équipe du classement contre la 2e." }
 };
+const MODE_HINT = {
+  melee: "Nouvelles équipes tirées au sort à chaque manche : on change de partenaire et d’adversaires.",
+  fixed: "Les paires restent les mêmes toute la soirée. À chaque manche, chaque équipe affronte une équipe qu’elle n’a pas encore rencontrée.",
+  hybrid: "Des paires fixes, par exemple des couples, jouent ensemble toute la soirée. Les autres joueurs sont retirés au sort à chaque manche, et tout le monde joue dans les mêmes manches."
+};
 /* Format des finales déjà créées (d'après leur contenu), sinon celui qui s'appliquera */
 function finalsFormat() {
   const F = state.finals;
@@ -1389,6 +1557,18 @@ const pname = id => { const p = playerById(id); return p ? p.name : "?"; };
 const team = ids => ids.map(pname).join(" & ");
 const lastRound = () => state.rounds[state.rounds.length - 1] || null;
 const fixed = () => state.settings.teamMode === "fixed";
+const hybrid = () => state.settings.teamMode === "hybrid";
+/* Formules avec des équipes à former dans l'onglet Équipes : équipes fixes, et « fixes + tirage » */
+const withTeams = () => state.settings.teamMode !== "melee";
+/* Paires fixes complètes et joueurs au tirage pour la prochaine manche (formule « fixes + tirage ») */
+function hybridCounts() {
+  const T = activeTeams(state).length;
+  return { T, P: state.players.filter(p => p.active).length - 2 * T };
+}
+function hybridSentence() {
+  const c = hybridCounts(), f = hybridFormat(c.T, c.P, state.settings.courts, state.settings.fillSingles);
+  return { c, f, text: formatSentence(2 * c.T + c.P, f) };
+}
 const started = () => state.rounds.length > 0 || !!state.finals;
 const teamById = id => state.teams.find(t => t.id === id) || null;
 const teamOfPlayer = pid => state.teams.find(t => t.p.includes(pid)) || null;
@@ -1397,7 +1577,7 @@ const teamNames = id => { const t = teamById(id); return t && t.p.length ? team(
 const freePlayers = () => state.players.filter(p => p.active && !teamOfPlayer(p.id)).sort((a, b) => a.name.localeCompare(b.name, "fr"));
 function curTab() {
   const t = ui.tab || (state.rounds.length ? "matchs" : "joueurs");
-  return t === "equipes" && !fixed() ? "joueurs" : t;
+  return t === "equipes" && !withTeams() ? "joueurs" : t;
 }
 const hasContent = st => st.players.length > 0 || st.rounds.length > 0 || st.history.length > 0;
 function localISODate() {
@@ -1627,8 +1807,8 @@ function render(opts) {
 function renderChrome() {
   const tab = curTab();
   document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-current", b.dataset.tab === tab ? "page" : "false"));
-  $("#tab-equipes").hidden = !fixed();
-  $(".tabs").classList.toggle("five", fixed());
+  $("#tab-equipes").hidden = !withTeams();
+  $(".tabs").classList.toggle("five", withTeams());
   let miss = 0;
   if (!state.finals) state.rounds.forEach(r => { const s = roundStats(r); miss += s.total - s.done; });
   const badge = $("#badge-matchs");
@@ -1659,12 +1839,12 @@ function viewPlayers() {
   state.rounds.forEach(r => r.matches.forEach(m => m.a.concat(m.b).forEach(id => played.set(id, (played.get(id) || 0) + 1))));
   const involved = involvedIds();
   const dis = readOnly ? " disabled" : "";
-  const fx = fixed();
+  const fx = fixed(), hy = hybrid();
   const row = p => {
     const n = played.get(p.id) || 0;
     const canDel = !involved.has(p.id) && !readOnly;
-    const t = fx ? teamOfPlayer(p.id) : null;
-    const meta = p.active ? [fx ? (t ? "Éq. " + teamNum(t.id) : "sans équipe") : "", n ? pl(n, "match", "matchs") : ""].filter(Boolean).join(" · ") : "absent";
+    const t = fx || hy ? teamOfPlayer(p.id) : null;
+    const meta = p.active ? [fx || hy ? (t ? "Éq. " + teamNum(t.id) : hy ? "au tirage" : "sans équipe") : "", n ? pl(n, "match", "matchs") : ""].filter(Boolean).join(" · ") : "absent";
     return `<li class="prow${p.active ? "" : " absent"}">
       <button type="button" class="sex sex-${p.sex}" data-act="sex" data-id="${p.id}" aria-label="${esc(p.name)} : ${p.sex === "H" ? "homme" : "femme"}. Changer"${dis}>${p.sex}</button>
       <input class="pname-input" id="pn-${p.id}" data-id="${p.id}" value="${esc(p.name)}" maxlength="30" autocomplete="off" spellcheck="false" aria-label="Prénom"${readOnly ? " readonly" : ""}>
@@ -1712,6 +1892,12 @@ function viewPlayers() {
       h += `<div class="formatbox"><span class="label">Équipes fixes · chaque manche${sc}</span><strong>${esc(sentence)}</strong></div>`;
       if (!started() && !readOnly && act.length >= 4) h += `<button class="btn btn-primary btn-block btn-lg" type="button" data-act="go-teams">${state.teams.length ? "Voir les équipes" : "Former les équipes"}</button>`;
       else if (started() && !readOnly) h += '<p class="hint">Un joueur ajouté arrive sans équipe : associez-le dans l’onglet Équipes, à un autre joueur ou comme remplaçant.</p>';
+    } else if (hy) {
+      const hs = hybridSentence();
+      h += `<div class="formatbox"><span class="label">Fixes + tirage · chaque manche${sc}</span><strong>${esc(hs.text)}</strong><span class="hint">${esc(pl(hs.c.T, "paire fixe", "paires fixes") + " · " + pl(hs.c.P, "joueur retiré", "joueurs retirés") + " au sort à chaque manche")}</span></div>`;
+      if (!readOnly && !started()) {
+        h += `<div class="actions">${hs.f.d + hs.f.s > 0 ? '<button class="btn btn-primary btn-lg" type="button" data-act="launch">Lancer le tournoi</button>' : ""}<button class="btn btn-lg" type="button" data-act="go-teams">${state.teams.some(t => t.p.length) ? "Voir les paires fixes" : "Former les paires fixes"}</button></div>`;
+      } else if (!readOnly) h += '<p class="hint">Un joueur ajouté ou de retour entre dans le tirage de la manche suivante, en priorité pour jouer. Les paires fixes se modifient dans l’onglet Équipes.</p>';
     } else {
       h += `<div class="formatbox"><span class="label">Chaque manche${sc}</span><strong>${esc(formatSentence(act.length, fmt))}</strong></div>`;
       if (!state.rounds.length && !readOnly && fmt.d + fmt.s > 0) h += '<button class="btn btn-primary btn-block btn-lg" type="button" data-act="launch">Lancer le tournoi</button>';
@@ -1721,7 +1907,7 @@ function viewPlayers() {
   } else {
     h += `<div class="empty"><div class="court court-empty">${COURT_SVG}<div class="side side-a"><div class="names"><span class="pn">Équipe A</span></div></div><div class="side side-b"><div class="names"><span class="pn">Équipe B</span></div></div></div>
       <h2 class="h-section">Qui joue ce soir ?</h2>
-      <p class="lead">${fx ? "Ajoutez les présents, un par un ou en collant une liste. Les paires sont ensuite tirées au sort ou composées à la main, et restent les mêmes toute la soirée." : "Ajoutez les présents, un par un ou en collant une liste. Chaque manche forme ensuite de nouvelles équipes : on change de partenaire et d’adversaires à chaque fois."}</p></div>`;
+      <p class="lead">${fx ? "Ajoutez les présents, un par un ou en collant une liste. Les paires sont ensuite tirées au sort ou composées à la main, et restent les mêmes toute la soirée." : hy ? "Ajoutez les présents, un par un ou en collant une liste. Formez ensuite les paires fixes, par exemple les couples : les autres joueurs sont retirés au sort à chaque manche." : "Ajoutez les présents, un par un ou en collant une liste. Chaque manche forme ensuite de nouvelles équipes : on change de partenaire et d’adversaires à chaque fois."}</p></div>`;
   }
   return h;
 }
@@ -1732,33 +1918,42 @@ function modePanel() {
       <div class="seg seg-wide" role="radiogroup" aria-labelledby="mode-label">
         <button type="button" role="radio" data-act="mode" data-mode="melee" aria-checked="${m === "melee"}">Mêlée</button>
         <button type="button" role="radio" data-act="mode" data-mode="fixed" aria-checked="${m === "fixed"}">Équipes fixes</button>
+        <button type="button" role="radio" data-act="mode" data-mode="hybrid" aria-checked="${m === "hybrid"}">Fixes + tirage</button>
       </div></div>
-    <p class="hint">${m === "fixed" ? "Les paires restent les mêmes toute la soirée. À chaque manche, chaque équipe affronte une équipe qu’elle n’a pas encore rencontrée." : "Nouvelles équipes tirées au sort à chaque manche : on change de partenaire et d’adversaires."}</p></section>`;
+    <p class="hint">${MODE_HINT[m]}</p></section>`;
 }
 
 /* ----- Équipes (formule à équipes fixes) ----- */
 function viewTeams() {
   if (!booted) return viewLoading();
-  const S = state.settings, isStarted = started(), ro = readOnly;
-  const T = state.teams, free = freePlayers(), nComplete = activeTeams(state).length;
-  const rowOf = new Map((state.rounds.length ? teamStandings() : []).map(x => [x.id, x]));
+  const S = state.settings, isStarted = started(), ro = readOnly, hy = hybrid();
+  /* En « fixes + tirage », une paire séparée en cours de tournoi reste dans l'historique mais ne s'affiche plus */
+  const T = hy ? state.teams.filter(t => t.p.length) : state.teams, free = freePlayers(), nComplete = activeTeams(state).length;
+  const rowOf = new Map((state.rounds.length && !hy ? teamStandings() : []).map(x => [x.id, x]));
   const dis = ro ? " disabled" : "";
   const chip = id => {
     const p = playerById(id);
     if (!p) return "";
     return `<button type="button" class="chip${p.active ? "" : " off"}" id="ch-${p.id}" data-act="pick" data-id="${p.id}" aria-pressed="${ui.pick === p.id}"${dis}><span class="sexdot sexdot-${p.sex}" aria-hidden="true"></span>${esc(p.name)}${p.active ? "" : '<span class="chip-note">absent</span>'}</button>`;
   };
-  let h = `<section class="view-head"><div><h1 class="h-display">Équipes</h1><p class="lead">${T.length ? pl(T.length, "équipe", "équipes") + (free.length ? " · " + pl(free.length, "joueur sans équipe", "joueurs sans équipe") : "") : "Les paires restent les mêmes toute la soirée."}</p></div></section>`;
+  const lead = hy
+    ? (T.length ? pl(T.length, "paire fixe", "paires fixes") + " · " + pl(free.length, "joueur au tirage", "joueurs au tirage") : "Formez les paires fixes, par exemple les couples : les autres joueurs sont retirés au sort à chaque manche.")
+    : T.length ? pl(T.length, "équipe", "équipes") + (free.length ? " · " + pl(free.length, "joueur sans équipe", "joueurs sans équipe") : "") : "Les paires restent les mêmes toute la soirée.";
+  let h = `<section class="view-head"><div><h1 class="h-display">${hy ? "Paires fixes" : "Équipes"}</h1><p class="lead">${esc(lead)}</p></div></section>`;
   if (!state.players.length) {
     return h + (ro ? "" : '<button class="btn btn-block" type="button" data-act="tab" data-tab="joueurs">Ajouter des joueurs</button>');
   }
-  if (!ro && !isStarted) {
+  if (hy && !ro) {
+    const canMixed = free.some(p => p.sex === "H") && free.some(p => p.sex === "F");
+    h += `<p class="hint">Touchez deux joueurs au tirage pour en faire une paire fixe, ou un joueur d’une paire puis un joueur au tirage pour le remplacer. « Séparer » renvoie la paire au tirage.${isStarted ? " Les changements comptent à partir de la manche suivante." : ""}</p>`;
+    if (canMixed) h += '<button type="button" class="btn btn-court" data-act="team-add-mixed">+ Paire mixte tirée au sort</button>';
+  } else if (!ro && !isStarted) {
     h += `<section class="panel pad team-tools">
       <div class="set-row"><label for="st-mixedTeams">Paires mixtes<span class="hint">Un homme et une femme quand c’est possible.</span></label><span class="switch"><input type="checkbox" id="st-mixedTeams" data-set="mixedTeams"${S.mixedTeams ? " checked" : ""}><span class="track" aria-hidden="true"></span></span></div>
       <div class="actions"><button type="button" class="btn btn-court" data-act="team-draw">${T.length ? "Refaire le tirage" : "Tirer les équipes au sort"}</button>${T.length ? '<button type="button" class="btn" data-act="team-clear">Composer à la main</button>' : ""}</div>
     </section>`;
   }
-  if (!ro && (T.length || free.length >= 2)) {
+  if (!hy && !ro && (T.length || free.length >= 2)) {
     h += `<p class="hint">${isStarted
       ? "Un joueur doit partir ? Touchez-le, puis un joueur sans équipe : il le remplace et l’équipe garde ses points. Deux joueurs sans équipe touchés l’un après l’autre forment une nouvelle équipe, qui joue dès la manche suivante."
       : "Touchez deux joueurs pour les échanger. Deux joueurs sans équipe touchés l’un après l’autre forment une équipe."}</p>`;
@@ -1767,16 +1962,21 @@ function viewTeams() {
     h += `<ol class="teams">${T.map(t => {
       const x = rowOf.get(t.id);
       const ok = t.p.length === 2 && t.p.every(id => { const p = playerById(id); return p && p.active; });
-      const note = t.p.length < 2 ? "à compléter" : !ok ? "ne joue pas" : x && x.J ? `${ord(x.rank, "F")} · ${pl(x.Pts, "pt", "pts")} · GA ${signed(x.diff)}` : "";
+      const note = t.p.length < 2 ? "à compléter" : !ok ? (hy ? "au tirage cette manche" : "ne joue pas") : x && x.J ? `${ord(x.rank, "F")} · ${pl(x.Pts, "pt", "pts")} · GA ${signed(x.diff)}` : "";
       const slot = t.p.length < 2 && !ro ? `<button type="button" class="chip chip-empty" data-act="slot" data-team="${t.id}">+ Joueur</button>` : "";
-      return `<li class="tcard${ok ? "" : " tcard-off"}"><span class="tno"><span class="sr">Équipe </span>${teamNum(t.id)}</span><div class="tplayers">${t.p.map(chip).join("")}${slot}</div>${note ? `<span class="tstat">${esc(note)}</span>` : ""}</li>`;
+      const split = hy && !ro ? `<button type="button" class="btn-link tsplit" data-act="team-split" data-team="${t.id}" aria-label="Séparer l’équipe ${teamNum(t.id)}">Séparer</button>` : "";
+      return `<li class="tcard${ok ? "" : " tcard-off"}"><span class="tno"><span class="sr">Équipe </span>${teamNum(t.id)}</span><div class="tplayers">${t.p.map(chip).join("")}${slot}</div>${note ? `<span class="tstat">${esc(note)}</span>` : ""}${split}</li>`;
     }).join("")}</ol>`;
   }
   if (free.length) {
-    h += `<section class="panel pad free-box"><h2 class="label">Sans équipe</h2><div class="chips">${free.map(p => chip(p.id)).join("")}</div>
-      ${!ro && free.length >= 2 && (isStarted || T.length) ? `<button type="button" class="btn btn-small" data-act="team-pair-free">${free.length >= 4 ? "Former des équipes avec eux" : "Les mettre ensemble"}</button>` : ""}</section>`;
+    h += `<section class="panel pad free-box"><h2 class="label">${hy ? "Au tirage" : "Sans équipe"}</h2><div class="chips">${free.map(p => chip(p.id)).join("")}</div>
+      ${!hy && !ro && free.length >= 2 && (isStarted || T.length) ? `<button type="button" class="btn btn-small" data-act="team-pair-free">${free.length >= 4 ? "Former des équipes avec eux" : "Les mettre ensemble"}</button>` : ""}</section>`;
   }
-  if (!isStarted && !ro) {
+  if (hy && !isStarted && !ro) {
+    const hs = hybridSentence();
+    h += `<div class="formatbox"><span class="label">Chaque manche${S.courts ? " · " + pl(S.courts, "terrain", "terrains") : ""}</span><strong>${esc(hs.text)}</strong></div>`;
+    if (hs.f.d + hs.f.s > 0) h += '<button class="btn btn-primary btn-block btn-lg" type="button" data-act="launch">Lancer le tournoi</button>';
+  } else if (!isStarted && !ro) {
     h += `<div class="formatbox"><span class="label">Chaque manche${S.courts ? " · " + pl(S.courts, "terrain", "terrains") : ""}</span><strong>${esc(teamFormatSentence(nComplete, S.courts))}</strong></div>`;
     if (nComplete >= 2) h += '<button class="btn btn-primary btn-block btn-lg" type="button" data-act="launch">Lancer le tournoi</button>';
   }
@@ -1847,7 +2047,7 @@ function footerHint(st) {
 function scoreLines(r, rules) {
   return `<ol class="slines">${r.matches.map(m => {
     const s = scoreState(m, rules), w = s === "done" && m.sa !== m.sb ? (m.sa > m.sb ? "a" : "b") : null;
-    const who = k => `<span class="sl-${k}${w === k ? " sl-win" : ""}">${esc(team(m[k]))}${m.ta ? `<span class="sl-tag">${esc(teamLabel(k === "a" ? m.ta : m.tb))}</span>` : ""}</span>`;
+    const who = k => `<span class="sl-${k}${w === k ? " sl-win" : ""}">${esc(team(m[k]))}${m["t" + k] ? `<span class="sl-tag">${esc(teamLabel(m["t" + k]))}</span>` : ""}</span>`;
     const sc = s === "empty" ? "à jouer" : (m.sa == null ? "–" : m.sa) + "–" + (m.sb == null ? "–" : m.sb);
     const warn = s !== "done" && s !== "empty";
     const cl = typeof m.court === "number" ? "T" + m.court : m.court;
@@ -1882,9 +2082,11 @@ function viewMatches() {
       ${readOnly ? "" : n >= 2 ? '<button class="btn btn-primary btn-block btn-lg" type="button" data-act="launch">Lancer la manche 1</button>' : '<button class="btn btn-block" type="button" data-act="go-teams">Former les équipes</button>'}`;
   }
   if (!state.rounds.length) {
-    const S = state.settings, act = state.players.filter(p => p.active).length;
-    const fmt = planFormat(act, S.courts, S.fillSingles), can = fmt.d + fmt.s > 0;
-    return `<section class="view-head"><div><h1 class="h-display">Matchs</h1><p class="lead">Les équipes changent à chaque manche : nouveaux partenaires, nouveaux adversaires.</p></div></section>
+    const S = state.settings, act = state.players.filter(p => p.active).length, hy = hybrid();
+    const hc = hy ? hybridCounts() : null;
+    const fmt = hy ? hybridFormat(hc.T, hc.P, S.courts, S.fillSingles) : planFormat(act, S.courts, S.fillSingles), can = fmt.d + fmt.s > 0;
+    const lead = hy ? `${hc.T ? pl(hc.T, "paire fixe joue", "paires fixes jouent") + " ensemble toute la soirée" : "Aucune paire fixe pour l’instant"} ; ${hc.P ? pl(hc.P, "joueur est retiré", "joueurs sont retirés") + " au sort à chaque manche" : "personne n’est au tirage"}.` : "Les équipes changent à chaque manche : nouveaux partenaires, nouveaux adversaires.";
+    return `<section class="view-head"><div><h1 class="h-display">Matchs</h1><p class="lead">${esc(lead)}</p></div></section>
       <div class="court court-empty">${COURT_SVG}<div class="side side-a"><div class="names"><span class="pn">Équipe A</span></div></div><div class="side side-b"><div class="names"><span class="pn">Équipe B</span></div></div></div>
       <div class="formatbox"><span class="label">Avec ${pl(act, "joueur présent", "joueurs présents")}</span><strong>${esc(formatSentence(act, fmt))}</strong></div>
       ${readOnly ? "" : can ? '<button class="btn btn-primary btn-block btn-lg" type="button" data-act="launch">Lancer la manche 1</button>' : '<button class="btn btn-block" type="button" data-act="tab" data-tab="joueurs">Ajouter des joueurs</button>'}`;
@@ -1910,7 +2112,7 @@ function viewMatches() {
       ? `<div class="lockbar is-open"><p class="hint">Correction de la manche ${r.n} : le classement se recalcule à chaque chiffre.</p><button type="button" class="btn btn-small btn-court" data-act="relock">Terminer la correction</button></div>`
       : `<div class="lockbar"><p class="hint">Manche terminée : les scores sont verrouillés pour éviter une fausse manipulation.</p><button type="button" class="btn btn-small" data-act="unlock" data-i="${ri}">Corriger un score</button></div>`;
   }
-  h += `<div class="matches">${r.matches.map((m, mi) => courtCard("r" + ri + "m" + mi, m, { title: "Terrain " + m.court, locked, tags: m.ta ? { a: teamLabel(m.ta), b: teamLabel(m.tb) } : null })).join("")}</div>`;
+  h += `<div class="matches">${r.matches.map((m, mi) => courtCard("r" + ri + "m" + mi, m, { title: "Terrain " + m.court, locked, tags: m.ta || m.tb ? { a: m.ta ? teamLabel(m.ta) : "", b: m.tb ? teamLabel(m.tb) : "" } : null })).join("")}</div>`;
   if (rt.length) h += `<div class="rest"><span class="label">Au repos</span><div class="pills">${rt.map(t => `<span class="pill">${esc(teamLabel(t))} · ${esc(teamNames(t))}</span>`).join("")}</div></div>`;
   else if (r.rest.length) h += `<div class="rest"><span class="label">Au repos</span><div class="pills">${r.rest.map(id => `<span class="pill">${esc(pname(id))}</span>`).join("")}</div></div>`;
   if (isLast && fixed() && !state.finals) {
@@ -1989,7 +2191,7 @@ function teamMatchLines(tid) {
   const out = [];
   state.rounds.forEach(r => {
     const m = r.matches.find(x => x.ta === tid || x.tb === tid);
-    if (m) { const k = m.ta === tid ? "a" : "b", o = k === "a" ? "b" : "a"; out.push(histLine(r.n, m, k, null, `${teamLabel(k === "a" ? m.tb : m.ta)} (${team(m[o])})`)); }
+    if (m) { const k = m.ta === tid ? "a" : "b", o = k === "a" ? "b" : "a", ot = m["t" + o]; out.push(histLine(r.n, m, k, null, ot ? `${teamLabel(ot)} (${team(m[o])})` : team(m[o]))); }
     else if ((r.rt || []).includes(tid)) out.push({ n: r.n, text: "repos", res: "" });
   });
   return out;
@@ -2233,7 +2435,7 @@ const VIEWS = { joueurs: viewPlayers, equipes: viewTeams, matchs: viewMatches, c
 
 /* ----- Réglages et fenêtres ----- */
 function renderSettings() {
-  const S = state.settings, ro = readOnly ? " disabled" : "", fx = fixed();
+  const S = state.settings, ro = readOnly ? " disabled" : "", fx = fixed(), hy = hybrid();
   const modeDis = readOnly || started() ? " disabled" : "";
   const num = (k, v) => `<input class="field num-field" type="text" inputmode="numeric" id="st-${k}" data-set="${k}" value="${v}" autocomplete="off"${ro}>`;
   const sw = (k, v) => `<span class="switch"><input type="checkbox" id="st-${k}" data-set="${k}"${v ? " checked" : ""}${ro}><span class="track" aria-hidden="true"></span></span>`;
@@ -2250,8 +2452,8 @@ function renderSettings() {
       ${S.allowDraw ? `<div class="set-row"><label for="st-drawPts">Match nul</label>${num("drawPts", S.drawPts)}</div>` : ""}
     </section>
     <section class="set-group"><h3 class="label">Organisation</h3>
-      <div class="set-row"><label id="st-mode-label">Formule<span class="hint">${started() ? "Pour en changer, lancez un nouveau tournoi." : fx ? "Les paires restent les mêmes." : "Nouvelles équipes à chaque manche."}</span></label>
-        <div class="seg" role="radiogroup" aria-labelledby="st-mode-label"><button type="button" role="radio" data-act="mode" data-mode="melee" aria-checked="${!fx}"${modeDis}>Mêlée</button><button type="button" role="radio" data-act="mode" data-mode="fixed" aria-checked="${fx}"${modeDis}>Équipes fixes</button></div></div>
+      <div class="set-row set-row-wrap"><label id="st-mode-label">Formule<span class="hint">${started() ? "Pour en changer, lancez un nouveau tournoi." : fx ? "Les paires restent les mêmes." : hy ? "Des paires fixes, les autres au tirage." : "Nouvelles équipes à chaque manche."}</span></label>
+        <div class="seg" role="radiogroup" aria-labelledby="st-mode-label">${[["melee", "Mêlée"], ["fixed", "Équipes fixes"], ["hybrid", "Fixes + tirage"]].map(([v, l]) => `<button type="button" role="radio" data-act="mode" data-mode="${v}" aria-checked="${S.teamMode === v}"${modeDis}>${l}</button>`).join("")}</div></div>
       <div class="set-row"><label for="st-courts">Terrains disponibles<span class="hint">${fx ? "Au-delà, les équipes en trop se reposent à tour de rôle." : "Au-delà, les joueurs en trop se reposent à tour de rôle."}</span></label>
         <div class="stepper"><button type="button" data-act="step" data-d="-1" aria-label="Un terrain de moins"${ro}>−</button><output id="st-courts" aria-live="polite">${S.courts ? pl(S.courts, "terrain", "terrains") : "Sans limite"}</output><button type="button" data-act="step" data-d="1" aria-label="Un terrain de plus"${ro}>+</button></div></div>
       ${fx ? "" : `<div class="set-row"><label for="st-fillSingles">Compléter avec un simple<span class="hint">Quand il reste 2 ou 3 joueurs après les doubles.</span></label>${sw("fillSingles", S.fillSingles)}</div>`}
@@ -2418,7 +2620,8 @@ function pruneTeams() {
 /* Après un remplacement, les matchs pas encore commencés de la manche en cours prennent la nouvelle composition */
 function syncRoundTeams() {
   const lr = lastRound();
-  if (!lr || state.finals) return;
+  /* En « fixes + tirage », le remplaçant joue peut-être déjà dans la manche : on propose plutôt de refaire le tirage */
+  if (!lr || state.finals || hybrid()) return;
   lr.matches.forEach(m => {
     if (!m.ta || m.sa != null || m.sb != null) return;
     const A = teamById(m.ta), B = teamById(m.tb);
@@ -2465,9 +2668,39 @@ function pairFree() {
   else undoable(msg, snap);
 }
 function goTeams() {
-  if (!fixed()) return;
-  if (!readOnly && !started() && !state.teams.length) drawTeams();
+  if (!withTeams()) return;
+  if (fixed() && !readOnly && !started() && !state.teams.length) drawTeams();
   switchTab("equipes");
+}
+/* Après un changement de paire fixe en « fixes + tirage » : refaire le tirage si la manche n'a pas de score, sinon annuler */
+function teamChangeDone(msg, snap) {
+  const lr = lastRound();
+  if (hybrid() && lr && !state.finals && !roundStats(lr).any) redrawOffer(msg);
+  else undoable(msg, snap);
+}
+/* « Fixes + tirage » : une paire repasse au tirage. Déjà jouée, elle reste dans l'historique, vide */
+function splitTeam(tid) {
+  const t = teamById(tid);
+  if (readOnly || !t || !t.p.length) return;
+  const snap = clone(state), names = team(t.p), n = teamNum(t.id);
+  t.p = [];
+  if (ui.pick && !teamOfPlayer(ui.pick)) ui.pick = null;
+  pruneTeams();
+  touch();
+  render();
+  teamChangeDone(`Équipe ${n} séparée : ${names} ${names.includes("&") ? "passent" : "passe"} au tirage.`, snap);
+}
+/* « Fixes + tirage » : une paire homme + femme tirée au sort parmi les joueurs au tirage */
+function addMixedPair() {
+  if (readOnly) return;
+  const free = freePlayers(), h = free.filter(p => p.sex === "H"), f = free.filter(p => p.sex === "F");
+  if (!h.length || !f.length) { toast("Il faut au moins un homme et une femme au tirage."); return; }
+  const snap = clone(state);
+  const t = newTeam([h[Math.floor(Math.random() * h.length)].id, f[Math.floor(Math.random() * f.length)].id]);
+  ui.pick = null;
+  touch();
+  render();
+  teamChangeDone(`${teamLabel(t.id)} tirée au sort : ${team(t.p)}.`, snap);
 }
 function pickPlayer(id) {
   if (readOnly || !playerById(id)) return;
@@ -2475,8 +2708,9 @@ function pickPlayer(id) {
     ui.pick = id;
     render();
     const t = teamOfPlayer(id), nm = pname(id);
-    toast(t ? (started() ? nm + " : touchez un joueur sans équipe pour le remplacer." : nm + " : touchez le joueur avec qui l’échanger.")
-      : nm + " : touchez un autre joueur sans équipe pour former une équipe, ou un joueur à remplacer.");
+    const none = hybrid() ? "au tirage" : "sans équipe";
+    toast(t ? (started() ? `${nm} : touchez un joueur ${none} pour le remplacer.` : nm + " : touchez le joueur avec qui l’échanger.")
+      : `${nm} : touchez un autre joueur ${none} pour former une équipe, ou un joueur à remplacer.`);
     return;
   }
   if (ui.pick === id) { ui.pick = null; hideToast(); render(); return; }
@@ -2493,19 +2727,20 @@ function swapPlayers(x, y) {
     msg = `${teamLabel(t.id)} formée : ${team(t.p)}.`;
   } else if (tx && ty) {
     if (tx === ty) { hideToast(); render(); return; }
-    if (started()) { render(); toast("Le tournoi a commencé : les équipes ne s’échangent plus leurs joueurs. Remplacez un joueur par un joueur sans équipe."); return; }
+    /* En équipes fixes, le classement est par équipe : on n'échange plus une fois lancé. En « fixes + tirage », il est individuel */
+    if (started() && !hybrid()) { render(); toast("Le tournoi a commencé : les équipes ne s’échangent plus leurs joueurs. Remplacez un joueur par un joueur sans équipe."); return; }
     tx.p[tx.p.indexOf(x)] = y;
     ty.p[ty.p.indexOf(y)] = x;
     msg = `${pname(x)} et ${pname(y)} échangés.`;
   } else {
     const t = tx || ty, out = tx ? x : y, inn = tx ? y : x;
     t.p[t.p.indexOf(out)] = inn;
-    msg = `${pname(inn)} remplace ${pname(out)} dans l’équipe ${teamNum(t.id)}.`;
+    msg = `${pname(inn)} remplace ${pname(out)} dans l’équipe ${teamNum(t.id)}` + (hybrid() ? ` ; ${pname(out)} passe au tirage.` : ".");
   }
   syncRoundTeams();
   touch();
   render();
-  undoable(msg, snap);
+  teamChangeDone(msg, snap);
 }
 function fillSlot(tid) {
   const t = teamById(tid);
@@ -2515,7 +2750,7 @@ function fillSlot(tid) {
   const from = teamOfPlayer(x);
   ui.pick = null;
   if (from === t) { hideToast(); render(); return; }
-  if (from && started()) { render(); toast("Le tournoi a commencé : choisissez un joueur sans équipe."); return; }
+  if (from && started() && !hybrid()) { render(); toast("Le tournoi a commencé : choisissez un joueur sans équipe."); return; }
   const snap = clone(state);
   if (from) from.p = from.p.filter(id => id !== x);
   t.p.push(x);
@@ -2524,18 +2759,21 @@ function fillSlot(tid) {
   touch();
   render();
   const now = teamOfPlayer(x);
-  undoable(`${pname(x)} rejoint l’équipe ${now ? teamNum(now.id) : ""}.`, snap);
+  teamChangeDone(`${pname(x)} rejoint l’équipe ${now ? teamNum(now.id) : ""}.`, snap);
 }
 function setMode(m) {
   if (readOnly) return;
-  m = m === "fixed" ? "fixed" : "melee";
+  m = m === "fixed" || m === "hybrid" ? m : "melee";
   if (state.settings.teamMode === m) return;
   if (started()) { toast("Le tournoi a commencé : lancez un nouveau tournoi pour changer de formule."); return; }
   state.settings = normSettings(Object.assign({}, state.settings, { teamMode: m }));
   ui.pick = null;
   touch();
   render();
-  toast(m === "fixed" ? "Équipes fixes : les paires se forment dans l’onglet Équipes." : "Mêlée : nouvelles équipes tirées au sort à chaque manche.");
+  const kept = state.teams.filter(t => t.p.length).length;
+  toast(m === "fixed" ? "Équipes fixes : les paires se forment dans l’onglet Équipes."
+    : m === "hybrid" ? (kept ? `Fixes + tirage : ${pl(kept, "paire fixe gardée", "paires fixes gardées")}. « Séparer » renvoie une paire au tirage (onglet Équipes).` : "Fixes + tirage : formez les paires fixes dans l’onglet Équipes, les autres joueurs sont retirés au sort.")
+    : "Mêlée : nouvelles équipes tirées au sort à chaque manche.");
 }
 /* Montre la manche à compléter ou corriger, encadre les terrains concernés et dit pourquoi */
 function flagIncomplete(ri, st) {
@@ -2657,7 +2895,7 @@ function newTournament() {
   const done = state.finals && FINAL_KEYS.some(k => finalWinner(state.finals[k], fr));
   confirmAction({
     title: "Nouveau tournoi",
-    text: "Les manches, les scores et les finales seront effacés. Les joueurs" + (fixed() ? ", les équipes" : "") + " et les réglages sont conservés." + (done ? " Les vainqueurs rejoignent le palmarès." : ""),
+    text: "Les manches, les scores et les finales seront effacés. Les joueurs" + (withTeams() ? ", les équipes" : "") + " et les réglages sont conservés." + (done ? " Les vainqueurs rejoignent le palmarès." : ""),
     ok: "Effacer les résultats",
     danger: true,
     run: () => {
@@ -2848,6 +3086,8 @@ document.addEventListener("click", e => {
     case "team-pair-free": pairFree(); break;
     case "pick": pickPlayer(id); break;
     case "slot": fillSlot(t.dataset.team); break;
+    case "team-split": splitTeam(t.dataset.team); break;
+    case "team-add-mixed": addMixedPair(); break;
     default: break;
   }
 });
