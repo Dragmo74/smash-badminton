@@ -15,6 +15,8 @@
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<!-- Synchro entre appareils par code (service Cloudflare functions/api/tournoi.js) : doit se charger avant le script de l'appli -->
+<script src="sync.js"></script>
 <style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style>
 </head>
 <body>
@@ -1709,7 +1711,8 @@ function setSync(s) {
   syncBtn.setAttribute("aria-label", "Sauvegarde : " + SYNC_LABEL[s]);
 }
 async function connect() {
-  const cl = window.claude;
+  /* Sur claude.ai : la base de l'artefact. Dans l'appli autonome : la synchro par code (sync.js), une fois activée */
+  const cl = window.claude && window.claude.use ? window.claude : window.smashSync && window.smashSync.active ? window.smashSync : null;
   let db = null, user = null;
   try {
     const res = await Promise.all([cl && cl.use ? cl.use("db") : null, cl && cl.use ? cl.use("user") : null]);
@@ -2463,10 +2466,15 @@ function renderSettings() {
       <div class="set-row"><label for="st-opponentWeight">Éviter les mêmes adversaires</label>${num("opponentWeight", S.opponentWeight)}</div>
       <div class="set-row"><label for="st-tries">Essais par tirage</label>${num("tries", S.tries)}</div>
     </details>`}
-    <section class="set-group"><h3 class="label">Sauvegarde</h3><p>${SYNC_TEXT[syncState]}</p></section>
+    <section class="set-group"><h3 class="label">Sauvegarde</h3><p>${SYNC_TEXT[syncState]}</p>${syncPanel()}</section>
     ${readOnly ? "" : `<section class="danger-zone"><h3 class="label">Tournoi</h3>
       <button type="button" class="btn btn-block" data-act="new-tournament">Nouveau tournoi (garder les joueurs)</button>
       <button type="button" class="btn btn-block btn-danger" data-act="clear-all">Effacer joueurs et résultats</button></section>`}`;
+}
+/* Appli autonome : le bloc « Synchroniser » fourni par sync.js (rien sur claude.ai, où la base de l'artefact synchronise) */
+function syncPanel() {
+  const s = window.smashSync;
+  return s && typeof s.panel === "function" ? s.panel() : "";
 }
 function openSheet(kind, data) {
   lastFocus = document.activeElement;
@@ -3046,7 +3054,12 @@ document.addEventListener("click", e => {
     case "tab": switchTab(t.dataset.tab); break;
     case "settings": openSheet("settings"); break;
     case "close-sheet": closeSheet(); break;
-    case "sync-info": toast(SYNC_TEXT[syncState]); break;
+    case "sync-info":
+      if (syncPanel()) {
+        openSheet("settings");
+        setTimeout(() => { const p = document.getElementById("smash-sync"); if (p) p.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" }); }, 60);
+      } else toast(SYNC_TEXT[syncState]);
+      break;
     case "addsex":
       ui.sex = t.dataset.sex === "F" ? "F" : "H";
       document.querySelectorAll('[data-act="addsex"]').forEach(b => b.setAttribute("aria-checked", String(b.dataset.sex === ui.sex)));

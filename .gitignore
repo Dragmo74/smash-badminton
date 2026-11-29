@@ -8,4 +8,6 @@
 !/index.html
 !/manifest.webmanifest
 !/sw.js
+!/sync.js
+!/functions/
 !/icons/

@@ -3,11 +3,12 @@
      est absent ou met plus de 3 secondes à répondre (gymnase mal couvert).
    - Polices Google : le cache d'abord ; elles sont enregistrées à la première visite en ligne.
    Changer APP vide l'ancien cache de l'appli. Les données du tournoi ne sont pas ici : elles sont dans localStorage. */
-const APP = "smash-appli-v1";
+const APP = "smash-appli-v2";
 const FONTS = "smash-polices-v1";
 const SHELL = [
   "./",
   "manifest.webmanifest",
+  "sync.js",
   "icons/icon.svg",
   "icons/icon-192.png",
   "icons/icon-512.png",
@@ -40,6 +41,8 @@ self.addEventListener("fetch", event => {
   const url = new URL(req.url);
   if (FONT_HOSTS.includes(url.hostname)) { event.respondWith(fontFirst(event)); return; }
   if (url.origin !== self.location.origin || !url.href.startsWith(ROOT)) return;
+  /* Le service de synchro ne passe jamais par le cache */
+  if (url.pathname.includes("/api/")) return;
   event.respondWith(networkFirst(event));
 });
 
