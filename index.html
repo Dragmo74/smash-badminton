@@ -484,7 +484,10 @@ textarea.field { padding: 10px 12px; min-height: 124px; resize: vertical; line-h
 /* ---------- Choix du format de finale ---------- */
 .final-choice { display: grid; gap: 10px; }
 .choices { display: grid; gap: 8px; }
-@media (min-width: 640px) { .choices { grid-template-columns: repeat(3, 1fr); } }
+@media (min-width: 640px) { .choices { grid-template-columns: repeat(2, 1fr); } }
+.grand-box { display: grid; gap: 10px; }
+.grand-box .choice-title::before { display: none; }
+.grand-final .btn-link { justify-self: start; }
 .choice {
   display: grid; gap: 4px; align-content: start;
   min-height: 44px; padding: 12px 14px;
@@ -715,7 +718,7 @@ const DEFAULTS = Object.freeze({
   finalFormat: "sexes"
 });
 /* Formats de finale en mêlée (voir buildFinals) */
-const FINAL_FORMATS = ["sexes", "mixte", "general"];
+const FINAL_FORMATS = ["sexes", "grande", "mixte", "general"];
 /* Format d'un match : points pour gagner le set → score maximal (2 points d'écart jusqu'au plafond). 0 = libre */
 const SCORE_FORMATS = [21, 15, 11, 0];
 const SCORE_CAP = { 11: 15, 15: 21, 21: 30 };
@@ -830,8 +833,9 @@ function normalizeState(raw) {
     });
   if (raw.finals && typeof raw.finals === "object") {
     const H = normFinal(raw.finals.H, ok), F = normFinal(raw.finals.F, ok), T = normTeamFinal(raw.finals.T, ok, tok);
-    const X = normFinal(raw.finals.X, ok), G = normFinal(raw.finals.G, ok);
-    st.finals = H || F || T || X || G ? { H, F, T, X, G, date: String(raw.finals.date || "").slice(0, 10), afterRound: clampInt(raw.finals.afterRound, 0, 999, 0) } : null;
+    const X = normFinal(raw.finals.X, ok), G = normFinal(raw.finals.G, ok), Z = H && F ? normFinal(raw.finals.Z, ok) : null;
+    if (Z) Z.kind = GRAND_KINDS.includes(raw.finals.Z.kind) ? raw.finals.Z.kind : "mixte";
+    st.finals = H || F || T || X || G ? { H, F, T, X, G, Z, grand: raw.finals.grand === true && !!(H || F), date: String(raw.finals.date || "").slice(0, 10), afterRound: clampInt(raw.finals.afterRound, 0, 999, 0) } : null;
   }
   const usedTeams = teamsInPlay(st);
   st.teams = st.teams.filter(t => t.p.length || usedTeams.has(t.id));
@@ -844,7 +848,7 @@ function normalizeState(raw) {
   }
   st.history = (Array.isArray(raw.history) ? raw.history : [])
     .filter(h => h && typeof h === "object").slice(0, 30)
-    .map(h => ({ date: String(h.date || "").slice(0, 10), players: clampInt(h.players, 0, 999, 0), rounds: clampInt(h.rounds, 0, 999, 0), H: strList(h.H), F: strList(h.F), T: strList(h.T), X: strList(h.X), G: strList(h.G) }));
+    .map(h => ({ date: String(h.date || "").slice(0, 10), players: clampInt(h.players, 0, 999, 0), rounds: clampInt(h.rounds, 0, 999, 0), H: strList(h.H), F: strList(h.F), T: strList(h.T), X: strList(h.X), G: strList(h.G), Z: strList(h.Z) }));
   return st;
 }
 
@@ -1481,6 +1485,40 @@ function finalWinner(f, rules) {
   if (rules && scoreProblem(f.sa, f.sb, { allowDraw: false, scoreFormat: rules.scoreFormat })) return null;
   return f.sa > f.sb ? "a" : "b";
 }
+/* Grande finale (format « grande ») : après la finale hommes et la finale femmes, leurs vainqueurs se retrouvent.
+   mixte = mixte équilibré : meilleur homme + 2e femme contre 2e homme + meilleure femme (d'après les têtes de série des finales)
+   tirage = deux paires homme + femme tirées au sort ; hf = les vainqueurs hommes contre les gagnantes femmes */
+const GRAND_KINDS = ["mixte", "tirage", "hf"];
+function finalWinnersBySeed(f, rules) {
+  const w = finalWinner(f, rules);
+  if (!w) return null;
+  const seeds = w === "a" ? f.seedA : f.seedB;
+  return f[w].map((id, i) => ({ id, s: seeds[i] || 99 })).sort((x, y) => x.s - y.s).map(x => x.id);
+}
+/* Formules possibles avec les vainqueurs actuels : [] tant qu'une des deux finales n'a pas de vainqueur */
+function grandKinds(finals, rules) {
+  if (!finals || !finals.H || !finals.F) return [];
+  const h = finalWinnersBySeed(finals.H, rules), f = finalWinnersBySeed(finals.F, rules);
+  if (!h || !f || h.length !== f.length) return [];
+  return h.length === 2 ? GRAND_KINDS.slice() : ["hf"];
+}
+function makeGrandFinal(finals, kind, rules, rnd) {
+  if (!grandKinds(finals, rules).includes(kind)) return null;
+  const h = finalWinnersBySeed(finals.H, rules), f = finalWinnersBySeed(finals.F, rules);
+  const base = { kind, seedA: h.length === 2 ? [1, 2] : [1], seedB: h.length === 2 ? [1, 2] : [1], sa: null, sb: null };
+  if (kind === "hf") return Object.assign(base, { a: h, b: f });
+  if (kind === "mixte") return Object.assign(base, { a: [h[0], f[1]], b: [h[1], f[0]] });
+  const hs = shuffle(h.slice(), rnd || Math.random), fs = shuffle(f.slice(), rnd || Math.random);
+  return Object.assign(base, { a: [hs[0], fs[0]], b: [hs[1], fs[1]] });
+}
+/* La grande finale ne réunit plus les vainqueurs (un score de finale corrigé après coup) */
+function grandStale(finals, rules) {
+  const Z = finals && finals.Z;
+  if (!Z) return false;
+  const h = finalWinnersBySeed(finals.H, rules), f = finalWinnersBySeed(finals.F, rules);
+  if (!h || !f) return true;
+  return h.concat(f).sort().join("|") !== Z.a.concat(Z.b).sort().join("|");
+}
 /* LOGIC-END */
 
 /* ================= Application ================= */
@@ -1518,10 +1556,15 @@ const COURT_SVG = '<svg class="court-svg" viewBox="-40 -40 1420 690" preserveAsp
   '<path class="c-net" d="M670 -24V634"/></svg>';
 const STATUS = { empty: "À jouer", partial: "Score incomplet", tie: "Égalité", bad: "À vérifier", done: "Terminé" };
 /* Finales possibles : T équipes fixes ; en mêlée G classement mixte, X double mixte, H et F par sexe */
-const FINAL_KEYS = ["T", "G", "X", "H", "F"];
-const FINAL_TITLE = { T: "Finale", G: "Finale du classement mixte", X: "Finale double mixte", H: "Finale hommes", F: "Finale femmes" };
+const FINAL_KEYS = ["T", "G", "X", "H", "F", "Z"];
+const FINAL_TITLE = { T: "Finale", G: "Finale du classement mixte", X: "Finale double mixte", H: "Finale hommes", F: "Finale femmes", Z: "Grande finale" };
+const GRAND_LABEL = { mixte: "Mixte équilibré", tirage: "Mixte tiré au sort", hf: "Hommes contre femmes" };
+const GRAND_DESC = { mixte: "Le meilleur des deux hommes avec la 2e des deux femmes, contre l’autre homme avec la meilleure.", tirage: "Deux paires homme + femme tirées au hasard parmi les vainqueurs.", hf: "Les vainqueurs de la finale hommes contre les gagnantes de la finale femmes." };
+/* Formats à plusieurs finales : les textes passent au pluriel */
+const manyFinals = fmt => fmt === "sexes" || fmt === "grande";
 const FF = {
   sexes: { title: "Hommes et femmes", desc: "Deux finales : 1er + 4e contre 2e + 3e chez les hommes, et pareil chez les femmes.", lead: "Finale directe en double : le 1er et le 4e du classement contre le 2e et le 3e, chez les hommes et chez les femmes." },
+  grande: { title: "Hommes, femmes, puis grande finale", desc: "La finale hommes et la finale femmes, puis une grande finale entre leurs vainqueurs : mixte équilibrée, mixte tirée au sort, ou hommes contre femmes.", lead: "La finale hommes et la finale femmes (1er + 4e contre 2e + 3e), puis une grande finale entre leurs vainqueurs." },
   mixte: { title: "Double mixte", desc: "Une finale : 1er homme + 2e femme contre 2e homme + 1re femme.", lead: "Finale en double mixte : le 1er homme et la 2e femme contre le 2e homme et la 1re femme." },
   general: { title: "Classement mixte", desc: "Une finale : 1er + 4e contre 2e + 3e du classement mixte, hommes et femmes confondus.", lead: "Finale du classement mixte : le 1er et le 4e contre le 2e et le 3e, hommes et femmes confondus." },
   team: { title: "Équipes", desc: "", lead: "Finale directe : la 1re équipe du classement contre la 2e." }
@@ -1534,7 +1577,7 @@ const MODE_HINT = {
 /* Format des finales déjà créées (d'après leur contenu), sinon celui qui s'appliquera */
 function finalsFormat() {
   const F = state.finals;
-  if (F) return F.T ? "team" : F.X ? "mixte" : F.G ? "general" : "sexes";
+  if (F) return F.T ? "team" : F.X ? "mixte" : F.G ? "general" : F.grand ? "grande" : "sexes";
   return fixed() ? "team" : state.settings.finalFormat;
 }
 const SYNC_LABEL = { loading: "Connexion…", saving: "Enregistrement…", saved: "Enregistré", local: "Sur cet appareil", offline: "Hors ligne", readonly: "Lecture seule", error: "Non enregistré" };
@@ -2064,7 +2107,7 @@ function viewAllScores() {
   const F = state.finals;
   if (F) {
     const keys = FINAL_KEYS.filter(k => F[k]);
-    const fr = { matches: keys.map(k => Object.assign({}, F[k], { court: k === "H" || k === "F" ? k : k === "X" ? "Mx" : "" })) };
+    const fr = { matches: keys.map(k => Object.assign({}, F[k], { court: k === "H" || k === "F" ? k : k === "X" ? "Mx" : k === "Z" ? "GF" : "" })) };
     h += `<section class="panel sheet-round"><div class="sr-head"><h2 class="h-section">${keys.length > 1 ? "Finales" : esc(FINAL_TITLE[keys[0]] || "Finale")}</h2><button type="button" class="btn-link" data-act="tab" data-tab="finales">Voir</button></div>${scoreLines(fr, finalRules())}</section>`;
   }
   for (let i = state.rounds.length - 1; i >= 0; i--) {
@@ -2125,14 +2168,14 @@ function viewMatches() {
   if (!isLast) {
     /* rien de plus : la barre de verrouillage est au-dessus des terrains */
   } else if (state.finals) {
-    const one = finalsFormat() !== "sexes";
+    const one = !manyFinals(finalsFormat());
     h += `<div class="panel footer-box"><p>${one ? "La finale est créée." : "Les finales sont créées."}</p><button class="btn btn-block" type="button" data-act="tab" data-tab="finales">${one ? "Voir la finale" : "Voir les finales"}</button></div>`;
   } else if (!readOnly) {
     const complete = st.done === st.total;
     h += `<section class="panel footer-box" id="round-footer">
       <div class="meter-row"><span class="meter-text" id="meter-text">${meterText(st)}</span><div class="meter" id="meter" aria-hidden="true">${r.matches.map((m, i) => `<span${st.missing.includes(i) ? "" : ' class="on"'}></span>`).join("")}</div></div>
       <button type="button" class="btn btn-primary btn-block btn-lg${complete ? "" : " is-waiting"}" id="btn-next" data-act="launch">Lancer la manche ${r.n + 1}</button>
-      <button type="button" class="btn btn-block" data-act="tab" data-tab="finales">${finalsFormat() === "sexes" ? "Passer aux finales" : "Passer à la finale"}</button>
+      <button type="button" class="btn btn-block" data-act="tab" data-tab="finales">${manyFinals(finalsFormat()) ? "Passer aux finales" : "Passer à la finale"}</button>
       <p class="hint" id="footer-hint">${footerHint(st)}</p>
       <div class="footer-alt" id="footer-alt"${st.any ? " hidden" : ""}><button type="button" class="btn-link" data-act="redraw">Refaire le tirage</button><button type="button" class="btn-link danger" data-act="cancel-round">Annuler la manche ${r.n}</button></div>
     </section>`;
@@ -2323,7 +2366,7 @@ function viewRanking() {
     return t;
   }).join("");
   h += `<div class="panel rank-panel"><div class="table-scroll"><table class="rank${ctx.prev ? "" : " no-mv"}">${rankHead("Joueur")}<tbody>${body}</tbody></table></div></div>`;
-  h += rankHint((qual.size ? ` En jaune : les qualifiés pour ${fmt === "sexes" ? "les finales" : "la finale"} (format « ${FF[fmt].title} », à changer dans l’onglet Finales).` : "") + moveHint(ctx));
+  h += rankHint((qual.size ? ` En jaune : les qualifiés pour ${manyFinals(fmt) ? "les finales" : "la finale"} (format « ${FF[fmt].title} », à changer dans l’onglet Finales).` : "") + moveHint(ctx));
   return h;
 }
 
@@ -2335,6 +2378,7 @@ function championInner(sx) {
   const two = winIds.length > 1;
   const label = sx === "T" ? "Équipe gagnante · " + teamLabel(w === "a" ? f.ta : f.tb)
     : sx === "X" ? "Vainqueurs du double mixte"
+    : sx === "Z" ? (two ? "Vainqueurs de la grande finale" : "Vainqueur de la grande finale")
     : sx === "G" ? (two ? "Vainqueurs de la finale" : "Vainqueur de la finale")
     : sx === "H" ? (two ? "Vainqueurs de la finale hommes" : "Vainqueur de la finale hommes") : (two ? "Gagnantes de la finale femmes" : "Gagnante de la finale femmes");
   const sw = w === "a" ? f.sa : f.sb, sl = w === "a" ? f.sb : f.sa;
@@ -2368,24 +2412,50 @@ function finalPreview(fmt) {
     const f = makeFinal(finalSeeds(rows, sx)), title = sx === "H" ? "Hommes" : "Femmes";
     if (!f) return `<div class="prev"><span class="h-section sexcolor-${sx}">${title}</span><p class="hint">Pas de finale : il faut au moins 2 ${sx === "H" ? "joueurs classés" : "joueuses classées"}.</p></div>`;
     return f.a.length === 2 ? previewLine(f, `${ord(1, sx)} + 4e`, "2e + 3e", title, "sexcolor-" + sx) : previewLine(f, ord(1, sx), "2e (en simple)", title, "sexcolor-" + sx);
-  }).join("");
+  }).join("") + (fmt === "grande" ? '<div class="prev"><span class="h-section">Grande finale</span><p class="hint">Ensuite, entre les vainqueurs des deux finales : vous choisirez la formule quand elles seront jouées.</p></div>' : "");
+}
+/* Bloc de la grande finale : choix de la formule, puis le terrain */
+function grandInner() {
+  const F = state.finals, rules = finalRules();
+  if (!F || !F.H || !F.F) return '<p class="hint">Pas de grande finale : il faut une finale hommes et une finale femmes.</p>';
+  if (F.Z) {
+    const Z = F.Z, two = Z.a.length === 2;
+    const tags = Z.kind === "mixte" ? { a: "1er H + 2e F", b: "2e H + 1re F" }
+      : Z.kind === "tirage" ? { a: "Tirage", b: "Tirage" }
+      : { a: two ? "Vainqueurs H" : "Vainqueur H", b: two ? "Gagnantes F" : "Gagnante F" };
+    const stale = grandStale(F, rules), scored = Z.sa != null || Z.sb != null;
+    return courtCard("fZ", Z, { title: FINAL_TITLE.Z + " · " + GRAND_LABEL[Z.kind], tags, final: true }) +
+      (stale ? '<p class="match-msg">Le résultat d’une finale a changé : cette grande finale ne réunit plus les vainqueurs. Changez de formule pour la refaire.</p>' : "") +
+      `<div id="champ-Z">${championInner("Z")}</div>` +
+      (readOnly ? "" : `<button type="button" class="btn-link" data-act="grand-reset">${scored ? "Effacer la grande finale" : "Changer de formule"}</button>`);
+  }
+  const kinds = grandKinds(F, rules);
+  if (!kinds.length) {
+    const why = !finalWinner(F.H, rules) || !finalWinner(F.F, rules)
+      ? "Elle se crée quand la finale hommes et la finale femmes ont chacune un vainqueur."
+      : "Impossible : les deux finales n’ont pas le même nombre de vainqueurs (un double et un simple).";
+    return `<section class="panel pad grand-box"><h2 class="h-section">Grande finale</h2><p class="hint">${why}</p></section>`;
+  }
+  const n = kinds.length === 1 ? 2 : 4;
+  return `<section class="panel pad grand-box"><h2 class="h-section">Grande finale</h2><p class="hint">Les deux finales sont jouées. Choisissez comment former la grande finale avec les ${n} vainqueurs :</p>
+    ${readOnly ? "" : `<div class="choices">${kinds.map(k => `<button type="button" class="choice" data-act="grand-make" data-kind="${k}"><span class="choice-title">${GRAND_LABEL[k]}</span><span class="choice-desc">${GRAND_DESC[k]}</span></button>`).join("")}</div>`}</section>`;
 }
 function viewFinals() {
   if (!booted) return viewLoading();
   const F = state.finals, fmt = finalsFormat();
   const teamMode = fmt === "team";
-  let h = `<section class="view-head"><div><h1 class="h-display">${fmt === "sexes" ? "Finales" : "Finale"}</h1><p class="lead">${FF[fmt].lead}</p></div></section>`;
+  let h = `<section class="view-head"><div><h1 class="h-display">${manyFinals(fmt) ? "Finales" : "Finale"}</h1><p class="lead">${FF[fmt].lead}</p></div></section>`;
   if (!F && !teamMode) {
     if (!readOnly) {
       h += `<section class="panel pad final-choice"><h2 class="label" id="ff-label">Format de la finale</h2>
         <div class="choices" role="radiogroup" aria-labelledby="ff-label">${FINAL_FORMATS.map(k => `<button type="button" role="radio" class="choice" data-act="final-fmt" data-v="${k}" aria-checked="${fmt === k}"><span class="choice-title">${FF[k].title}</span><span class="choice-desc">${FF[k].desc}</span></button>`).join("")}</div>
-        <p class="hint">Le format se choisit le jour même, jusqu’à la création ${fmt === "sexes" ? "des finales" : "de la finale"}.</p></section>`;
+        <p class="hint">Le format se choisit le jour même, jusqu’à la création ${manyFinals(fmt) ? "des finales" : "de la finale"}.</p></section>`;
     }
-    if (state.rounds.length) h += `<section class="panel pad"><p class="label">Si ${fmt === "sexes" ? "les finales commençaient" : "la finale commençait"} maintenant</p>${finalPreview(fmt)}</section>`;
+    if (state.rounds.length) h += `<section class="panel pad"><p class="label">Si ${manyFinals(fmt) ? "les finales commençaient" : "la finale commençait"} maintenant</p>${finalPreview(fmt)}</section>`;
     if (!readOnly) {
       const blocked = finalsBlocked();
-      h += `<button type="button" class="btn btn-primary btn-block btn-lg" data-act="finals-create"${blocked ? ' aria-disabled="true"' : ""}>${fmt === "sexes" ? "Créer les finales" : "Créer la finale"}</button>`;
-      h += `<p class="hint">${blocked || (fmt === "sexes" ? "Les finales figent le classement actuel. Vous pourrez les annuler pour rejouer une manche ou changer de format." : "La finale fige le classement actuel. Vous pourrez l’annuler pour rejouer une manche ou changer de format.")}</p>`;
+      h += `<button type="button" class="btn btn-primary btn-block btn-lg" data-act="finals-create"${blocked ? ' aria-disabled="true"' : ""}>${manyFinals(fmt) ? "Créer les finales" : "Créer la finale"}</button>`;
+      h += `<p class="hint">${blocked || (manyFinals(fmt) ? "Les finales figent le classement actuel. Vous pourrez les annuler pour rejouer une manche ou changer de format." : "La finale fige le classement actuel. Vous pourrez l’annuler pour rejouer une manche ou changer de format.")}</p>`;
     }
   } else if (!F && teamMode) {
     const seeds = teamFinalSeeds(teamStandings());
@@ -2419,8 +2489,9 @@ function viewFinals() {
         if (!f) { h += `<p class="hint">${sx === "H" ? "Pas de finale hommes : il fallait au moins 2 joueurs classés." : "Pas de finale femmes : il fallait au moins 2 joueuses classées."}</p>`; return; }
         h += `<section class="final">${courtCard("f" + sx, f, { title: FINAL_TITLE[sx], seeds: { a: f.seedA, b: f.seedB }, final: true, sex: sx })}<div id="champ-${sx}">${championInner(sx)}</div></section>`;
       });
+      if (fmt === "grande") h += `<section class="final grand-final" id="grand-slot">${grandInner()}</section>`;
     }
-    const many = fmt === "sexes";
+    const many = manyFinals(fmt);
     h += `<div class="actions">
       <button type="button" class="btn" data-act="copy-results">${ICON.copy}<span>${many ? "Copier les résultats" : "Copier le résultat"}</span></button>
       ${readOnly ? "" : `<button type="button" class="btn" data-act="new-tournament">Nouveau tournoi</button><button type="button" class="btn btn-danger" data-act="finals-cancel">${many ? "Annuler les finales" : "Annuler la finale"}</button>`}
@@ -2429,7 +2500,7 @@ function viewFinals() {
   if (state.history.length) {
     const won = x => [x.H.length ? "Hommes : <strong>" + esc(x.H.join(" & ")) + "</strong>" : "", x.F.length ? "Femmes : <strong>" + esc(x.F.join(" & ")) + "</strong>" : "",
       x.X.length ? "Double mixte : <strong>" + esc(x.X.join(" & ")) + "</strong>" : "", x.G.length ? "Finale : <strong>" + esc(x.G.join(" & ")) + "</strong>" : "",
-      x.T.length ? "Équipe : <strong>" + esc(x.T.join(" & ")) + "</strong>" : ""].filter(Boolean).join(" · ");
+      x.T.length ? "Équipe : <strong>" + esc(x.T.join(" & ")) + "</strong>" : "", x.Z && x.Z.length ? "Grande finale : <strong>" + esc(x.Z.join(" & ")) + "</strong>" : ""].filter(Boolean).join(" · ");
     h += `<section class="panel pad"><h2 class="h-section">Palmarès</h2><ol class="hist">${state.history.map(x => `<li><span class="hist-date">${esc(fmtDate(x.date))}</span><span>${won(x)}</span></li>`).join("")}</ol></section>`;
   }
   return h;
@@ -2874,14 +2945,33 @@ function createFinals(opts) {
     if (ui.tab !== "finales") switchTab("finales");
     return;
   }
-  if (!(opts && opts.confirmed)) { confirmRound(lr, fmt === "sexes" ? "Créer les finales" : "Créer la finale", () => createFinals({ confirmed: true })); return; }
-  state.finals = { H: f.H, F: f.F, T: f.T, X: f.X, G: f.G, date: localISODate(), afterRound: state.rounds.length };
+  if (!(opts && opts.confirmed)) { confirmRound(lr, manyFinals(fmt) ? "Créer les finales" : "Créer la finale", () => createFinals({ confirmed: true })); return; }
+  state.finals = { H: f.H, F: f.F, T: f.T, X: f.X, G: f.G, Z: null, grand: fmt === "grande", date: localISODate(), afterRound: state.rounds.length };
   ui.unlock = null;
   ui.all = false;
   ui.tab = "finales";
   touch({ now: true });
   render();
   window.scrollTo(0, 0);
+}
+function makeGrand(kind) {
+  if (readOnly || !state.finals || state.finals.Z) return;
+  const z = makeGrandFinal(state.finals, kind, finalRules());
+  if (!z) { toast("Grande finale impossible pour l’instant : il faut un vainqueur dans chaque finale."); return; }
+  state.finals.Z = z;
+  touch({ now: true });
+  render();
+  const c = document.getElementById("card-fZ");
+  if (c) c.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
+  toast(`Grande finale : ${team(z.a)} contre ${team(z.b)}.`);
+}
+function resetGrand() {
+  if (readOnly || !state.finals || !state.finals.Z) return;
+  const snap = clone(state);
+  state.finals.Z = null;
+  touch({ now: true });
+  render();
+  undoable("Grande finale effacée : choisissez une formule.", snap);
 }
 function cancelFinals() {
   if (readOnly || !state.finals) return;
@@ -2895,8 +2985,8 @@ function archive() {
   const F = state.finals;
   if (!F) return;
   const win = sx => { const f = F[sx], w = finalWinner(f, finalRules()); return w ? f[w].map(pname) : []; };
-  const rec = { date: F.date || localISODate(), players: involvedIds().size, rounds: state.rounds.length, H: win("H"), F: win("F"), T: win("T"), X: win("X"), G: win("G") };
-  if (rec.H.length || rec.F.length || rec.T.length || rec.X.length || rec.G.length) state.history = [rec].concat(state.history).slice(0, 30);
+  const rec = { date: F.date || localISODate(), players: involvedIds().size, rounds: state.rounds.length, H: win("H"), F: win("F"), T: win("T"), X: win("X"), G: win("G"), Z: win("Z") };
+  if (rec.H.length || rec.F.length || rec.T.length || rec.X.length || rec.G.length || rec.Z.length) state.history = [rec].concat(state.history).slice(0, 30);
 }
 function newTournament() {
   const fr = finalRules();
@@ -2961,7 +3051,15 @@ function setScore(ref, side, val) {
   touch();
   patchCard(ref);
   if (ref[0] === "r") patchRoundFooter(+/^r(\d+)/.exec(ref)[1]);
-  else { const slot = document.getElementById("champ-" + ref.slice(1)); if (slot) slot.innerHTML = championInner(ref.slice(1)); }
+  else {
+    const slot = document.getElementById("champ-" + ref.slice(1));
+    if (slot) slot.innerHTML = championInner(ref.slice(1));
+    /* Finale hommes ou femmes en format « grande » : le choix de la grande finale apparaît (ou se met à jour) sans tout redessiner */
+    const g = document.getElementById("grand-slot");
+    if (g && (ref === "fH" || ref === "fF") && (!state.finals.Z || grandStale(state.finals, finalRules()))) g.innerHTML = grandInner();
+    const rb = ref === "fZ" && document.querySelector('[data-act="grand-reset"]');
+    if (rb) rb.textContent = m.sa != null || m.sb != null ? "Effacer la grande finale" : "Changer de formule";
+  }
   renderChrome();
 }
 function setSetting(k, v) {
@@ -3081,6 +3179,8 @@ document.addEventListener("click", e => {
     case "cancel-round": cancelRound(); break;
     case "finals-create": createFinals(); break;
     case "finals-cancel": cancelFinals(); break;
+    case "grand-make": makeGrand(t.dataset.kind); break;
+    case "grand-reset": resetGrand(); break;
     case "new-tournament": if (!readOnly) newTournament(); break;
     case "clear-all": if (!readOnly) clearAll(); break;
     case "example-reset": if (!readOnly) resetExample(); break;
