@@ -1,0 +1,11 @@
+{
+  "name": "smash-badminton",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tournois de badminton à la mêlée ou en équipes fixes : tirage des équipes, scores, classements et finales.",
+  "scripts": {
+    "start": "node serveur.js",
+    "test": "node tests/check.js index.html",
+    "icones": "node outils/icones.js"
+  }
+}

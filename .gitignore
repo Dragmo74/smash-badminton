@@ -1,6 +1,6 @@
-# Ce dépôt est public et ne contient que l'appli publiée : GitHub Pages et Cloudflare Pages servent sa racine telle quelle.
-# Les fichiers de travail (tests, récap, outils, serveur local, exemple) restent sur l'ordinateur.
-# Pour publier un fichier de plus, l'ajouter ici, puis à la liste SHELL de sw.js s'il doit marcher hors ligne.
+# Liste blanche : seuls les fichiers et dossiers nommés ci-dessous sont versionnés. Le dépôt est public, et GitHub Pages
+# comme Cloudflare Pages publient tout ce qui est versionné : jamais de secret ici.
+# Pour un fichier de plus à la racine, l'ajouter ici, puis à la liste SHELL de sw.js s'il doit marcher hors ligne.
 /*
 !/.gitignore
 !/.nojekyll
@@ -13,3 +13,10 @@
 !/icons/
 !/thumb.png
 !/thumb.jpg
+!/CLAUDE.md
+!/RECAP.md
+!/tests/
+!/outils/
+!/serveur.js
+!/package.json
+!/data/
