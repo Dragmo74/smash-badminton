@@ -526,6 +526,9 @@ textarea.field { padding: 10px 12px; min-height: 124px; resize: vertical; line-h
 .court-empty .side { opacity: .8; }
 .rest { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+button.pn-pick { padding: 3px 8px; border: 2px dashed color-mix(in srgb, var(--court-ink) 55%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--court-deep) 70%, transparent); color: inherit; font: inherit; font-weight: 700; cursor: pointer; text-shadow: none; }
+button.pn-pick.is-picked, button.pill-pick.is-picked { border-style: solid; border-color: var(--shuttle); background: var(--shuttle); color: var(--shuttle-ink); }
+button.pill-pick { border-style: dashed; color: inherit; font-family: inherit; cursor: pointer; }
 .pill { padding: 4px 11px; border-radius: 999px; border: 1px solid var(--rule); background: var(--surface); font-weight: 700; font-size: 14px; }
 .footer-box { display: grid; gap: 10px; padding: 14px; }
 .meter-row { display: grid; gap: 7px; }
@@ -1620,6 +1623,42 @@ function grandStale(finals, rules) {
   if (!h || !f) return true;
   return h.concat(f).sort().join("|") !== Z.a.concat(Z.b).sort().join("|");
 }
+/* Composer une manche à la main : échange deux joueurs, sur les terrains ou au repos.
+   En « fixes + tirage », l'étiquette de paire fixe suit la composition (une paire séparée la perd pour cette manche) */
+function swapInRound(st, r, x, y) {
+  if (!r || x === y) return false;
+  const spot = id => {
+    for (const m of r.matches) for (const k of ["a", "b"]) { const i = m[k].indexOf(id); if (i >= 0) return { arr: m[k], i }; }
+    const i = r.rest.indexOf(id);
+    return i >= 0 ? { arr: r.rest, i } : null;
+  };
+  const A = spot(x), B = spot(y);
+  if (!A || !B) return false;
+  A.arr[A.i] = y; B.arr[B.i] = x;
+  if (st.settings.teamMode === "hybrid") {
+    r.matches.forEach(m => ["a", "b"].forEach(k => {
+      const t = m[k].length === 2 && st.teams.find(t => t.p.length === 2 && t.p.includes(m[k][0]) && t.p.includes(m[k][1]));
+      if (t) m["t" + k] = t.id; else delete m["t" + k];
+    }));
+  }
+  return true;
+}
+/* Composer à la main : retirer un match (ses joueurs passent au repos), ou faire jouer un simple à deux joueurs au repos.
+   Les terrains sont renumérotés dans l'ordre */
+function removeRoundMatch(r, mi) {
+  const m = r && r.matches[mi];
+  if (!m || r.matches.length < 2) return false;
+  r.matches.splice(mi, 1);
+  r.rest = r.rest.concat(m.a, m.b);
+  r.matches.forEach((x, i) => { x.court = i + 1; });
+  return true;
+}
+function addRestSingle(r, x, y) {
+  if (!r || x === y || !r.rest.includes(x) || !r.rest.includes(y)) return false;
+  r.rest = r.rest.filter(id => id !== x && id !== y);
+  r.matches.push({ court: r.matches.length + 1, a: [x], b: [y], sa: null, sb: null });
+  return true;
+}
 /* LOGIC-END */
 
 /* ================= Application ================= */
@@ -1643,7 +1682,7 @@ let syncState = "loading";
 let deferredRender = false;
 let standingsCache = null;
 let toastTimer = null, toastAction = null, pendingConfirm = null, lastFocus = null;
-const ui = { tab: null, round: null, rank: "all", open: null, sex: "H", sheet: null, pasteOpen: false, pick: null, all: false, unlock: null, rankK: null };
+const ui = { tab: null, round: null, rank: "all", open: null, sex: "H", sheet: null, pasteOpen: false, pick: null, all: false, unlock: null, rankK: null, compose: false, rpick: null };
 
 const ICON = {
   copy: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/></svg>',
@@ -2150,7 +2189,9 @@ function courtCard(ref, m, o) {
     const tag = o.tags ? o.tags[k] : o.seeds ? o.seeds[k].map(n => ord(n, o.sex)).join(" + ") : "";
     return `<div class="side side-${k}${cls}">
       <span class="wintag${win === k ? " on" : ""}" aria-hidden="${win === k ? "false" : "true"}">Victoire</span>
-      ${ids.map((id, i) => `<span class="pn pn-${i + 1}">${esc(pname(id))}</span>`).join("")}${tag ? `<span class="seedtag">${esc(tag)}</span>` : ""}
+      ${ids.map((id, i) => o.compose
+        ? `<button type="button" class="pn pn-${i + 1} pn-pick${ui.rpick === id ? " is-picked" : ""}" data-act="round-pick" data-id="${id}" aria-pressed="${ui.rpick === id}">${esc(pname(id))}</button>`
+        : `<span class="pn pn-${i + 1}">${esc(pname(id))}</span>`).join("")}${tag ? `<span class="seedtag">${esc(tag)}</span>` : ""}
     </div>`;
   };
   /* Les deux scores au filet, comme un tableau d'affichage */
@@ -2167,7 +2208,7 @@ function courtCard(ref, m, o) {
     ? `<div class="scoreboard is-sets">${[0, 1, 2].map(i => `<div class="sb-row" id="sr-${ref}-${i}"${i === 2 && !showThirdSet(ms) ? " hidden" : ""}>${setInput(i, "a")}<span class="sep" aria-hidden="true">–</span>${setInput(i, "b")}</div>`).join("")}</div>`
     : `<div class="scoreboard">${input("a")}<span class="sep" aria-hidden="true">–</span>${input("b")}</div>`;
   return `<article class="match" id="card-${ref}" data-s="${s}">
-    <header class="match-head"><span class="court-no">${esc(o.title)}</span><span class="fmt">${single ? "Simple" : "Double"}</span><span class="status" data-s="${s}">${STATUS[s]}</span></header>
+    <header class="match-head"><span class="court-no">${esc(o.title)}</span><span class="fmt">${single ? "Simple" : "Double"}</span>${o.removeAt != null ? `<button type="button" class="btn-link danger" data-act="compose-remove" data-i="${o.removeAt}">Retirer ce match</button>` : `<span class="status" data-s="${s}">${STATUS[s]}</span>`}</header>
     <div class="court${single ? " is-single" : ""}${o.locked ? " is-locked" : ""}">${COURT_SVG}${side("a")}${side("b")}${board}</div>
     <p class="match-msg"${prob ? "" : " hidden"}>${esc(prob)}</p>
   </article>`;
@@ -2279,9 +2320,13 @@ function viewMatches() {
       ? `<div class="lockbar is-open"><p class="hint">Correction de la manche ${r.n} : le classement se recalcule à chaque chiffre.</p><button type="button" class="btn btn-small btn-court" data-act="relock">Terminer la correction</button></div>`
       : `<div class="lockbar"><p class="hint">Manche terminée : les scores sont verrouillés pour éviter une fausse manipulation.</p><button type="button" class="btn btn-small" data-act="unlock" data-i="${ri}">Corriger un score</button></div>`;
   }
-  h += `<div class="matches">${r.matches.map((m, mi) => courtCard("r" + ri + "m" + mi, m, { title: "Terrain " + m.court, locked, tags: m.ta || m.tb ? { a: m.ta ? teamLabel(m.ta) : "", b: m.tb ? teamLabel(m.tb) : "" } : null })).join("")}</div>`;
+  const compose = isLast && canCompose() && ui.compose;
+  if (compose) h += `<div class="lockbar is-open"><p class="hint">Touchez deux joueurs pour les échanger, sur les terrains ou au repos. « Retirer ce match » met ses joueurs au repos.</p><button type="button" class="btn btn-small btn-court" data-act="compose-end">Terminer</button></div>`;
+  h += `<div class="matches">${r.matches.map((m, mi) => courtCard("r" + ri + "m" + mi, m, { title: "Terrain " + m.court, locked: locked || compose, compose, removeAt: compose && r.matches.length > 1 ? mi : null, tags: m.ta || m.tb ? { a: m.ta ? teamLabel(m.ta) : "", b: m.tb ? teamLabel(m.tb) : "" } : null })).join("")}</div>`;
   if (rt.length) h += `<div class="rest"><span class="label">Au repos</span><div class="pills">${rt.map(t => `<span class="pill">${esc(teamLabel(t))} · ${esc(teamNames(t))}</span>`).join("")}</div></div>`;
-  else if (r.rest.length) h += `<div class="rest"><span class="label">Au repos</span><div class="pills">${r.rest.map(id => `<span class="pill">${esc(pname(id))}</span>`).join("")}</div></div>`;
+  else if (r.rest.length) h += `<div class="rest"><span class="label">Au repos</span><div class="pills">${r.rest.map(id => compose
+    ? `<button type="button" class="pill pill-pick${ui.rpick === id ? " is-picked" : ""}" data-act="round-pick" data-id="${id}" aria-pressed="${ui.rpick === id}">${esc(pname(id))}</button>`
+    : `<span class="pill">${esc(pname(id))}</span>`).join("")}</div>${compose && r.rest.length >= 2 ? `<button type="button" class="btn-link" data-act="compose-single">${r.rest.length === 2 ? "Les faire jouer en simple" : "Faire jouer un simple aux deux premiers"}</button>` : ""}</div>`;
   if (isLast && fixed() && !state.finals) {
     const free = freePlayers();
     if (free.length) h += `<div class="rest"><span class="label">Sans équipe</span><div class="pills">${free.map(p => `<span class="pill">${esc(p.name)}</span>`).join("")}</div>${readOnly ? "" : '<button type="button" class="btn-link" data-act="tab" data-tab="equipes">Les placer</button>'}</div>`;
@@ -2298,7 +2343,7 @@ function viewMatches() {
       <button type="button" class="btn btn-primary btn-block btn-lg${complete ? "" : " is-waiting"}" id="btn-next" data-act="launch">Lancer la manche ${r.n + 1}</button>
       <button type="button" class="btn btn-block" data-act="tab" data-tab="finales">${manyFinals(finalsFormat()) ? "Passer aux finales" : "Passer à la finale"}</button>
       <p class="hint" id="footer-hint">${footerHint(st)}</p>
-      <div class="footer-alt" id="footer-alt"${st.any ? " hidden" : ""}><button type="button" class="btn-link" data-act="redraw">Refaire le tirage</button><button type="button" class="btn-link danger" data-act="cancel-round">Annuler la manche ${r.n}</button></div>
+      <div class="footer-alt" id="footer-alt"${st.any ? " hidden" : ""}><button type="button" class="btn-link" data-act="redraw">Refaire le tirage</button>${fixed() ? "" : '<button type="button" class="btn-link" data-act="compose">Composer à la main</button>'}<button type="button" class="btn-link danger" data-act="cancel-round">Annuler la manche ${r.n}</button></div>
     </section>`;
   }
   return h;
@@ -3041,6 +3086,31 @@ function redraw() {
   render();
   undoable(`Nouveau tirage pour la manche ${r.n}.`, snap);
 }
+/* Composition à la main : manche en cours, aucun score, pas de finale ; pas en équipes fixes (les paires ne se séparent pas) */
+function canCompose() {
+  const lr = lastRound();
+  return !readOnly && !!lr && !state.finals && !fixed() && !roundStats(lr).any;
+}
+function pickInRound(id) {
+  if (!canCompose()) { ui.compose = false; ui.rpick = null; render(); return; }
+  if (!ui.rpick) { ui.rpick = id; render(); return; }
+  if (ui.rpick === id) { ui.rpick = null; render(); return; }
+  const snap = clone(state), first = ui.rpick;
+  ui.rpick = null;
+  if (!swapInRound(state, lastRound(), first, id)) { render(); return; }
+  touch({ now: true });
+  render();
+  undoable(`${pname(first)} et ${pname(id)} échangés.`, snap);
+}
+function composeEdit(fn, msg) {
+  if (!canCompose()) return;
+  const snap = clone(state);
+  ui.rpick = null;
+  if (!fn(lastRound())) return;
+  touch({ now: true });
+  render();
+  undoable(msg, snap);
+}
 function cancelRound() {
   const lr = lastRound();
   if (readOnly || !lr || roundStats(lr).any || state.finals) return;
@@ -3225,6 +3295,8 @@ function switchTab(tab) {
   if (tab === "matchs") { ui.round = null; ui.all = false; }
   ui.unlock = null;
   ui.pick = null;
+  ui.compose = false;
+  ui.rpick = null;
   ui.tab = tab;
   saveLocal();
   render();
@@ -3312,7 +3384,12 @@ document.addEventListener("click", e => {
     case "sets": setSetting("setsToWin", Number(t.dataset.v)); break;
     case "final-fmt": setSetting("finalFormat", t.dataset.v); break;
     case "rank-round": ui.rankK = +t.dataset.k; ui.open = null; render(); break;
-    case "redraw": redraw(); break;
+    case "redraw": ui.compose = false; ui.rpick = null; redraw(); break;
+    case "compose": ui.compose = true; ui.rpick = null; ui.round = null; ui.all = false; render(); break;
+    case "compose-end": ui.compose = false; ui.rpick = null; render(); break;
+    case "round-pick": pickInRound(id); break;
+    case "compose-remove": composeEdit(r => removeRoundMatch(r, +t.dataset.i), "Match retiré : ses joueurs sont au repos."); break;
+    case "compose-single": composeEdit(r => addRestSingle(r, r.rest[0], r.rest[1]), "Simple ajouté."); break;
     case "cancel-round": cancelRound(); break;
     case "finals-create": createFinals(); break;
     case "finals-cancel": cancelFinals(); break;

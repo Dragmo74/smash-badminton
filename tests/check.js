@@ -18,7 +18,7 @@ console.log("Syntaxe du script : OK");
 
 // 2) Logique pure
 const logic = script.split("/* LOGIC-START */")[1].split("/* LOGIC-END */")[0];
-const L = new Function(logic + "\nreturn { emptyState, normalizeState, normName, parseRoster, planFormat, generateRound, computeStandings, buildFinals, scoreState, scoreProblem, finalSeeds, makeFinal, finalWinner, drawPairs, teamFormat, activeTeams, computeTeamStandings, hybridFormat, makeGrandFinal, grandKinds, grandStale, matchScore, scoreText, hasScore, isSetsMatch };")();
+const L = new Function(logic + "\nreturn { emptyState, normalizeState, normName, parseRoster, planFormat, generateRound, computeStandings, buildFinals, scoreState, scoreProblem, finalSeeds, makeFinal, finalWinner, drawPairs, teamFormat, activeTeams, computeTeamStandings, hybridFormat, makeGrandFinal, grandKinds, grandStale, matchScore, scoreText, hasScore, isSetsMatch, swapInRound, removeRoundMatch, addRestSingle };")();
 
 // Générateur pseudo-aléatoire déterministe pour l'exemple
 function mulberry(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -145,6 +145,23 @@ const stT = L.normalizeState({ players: ["A", "B", "C", "D", "E", "F", "G", "H"]
   rounds: [{ rest: [], matches: [{ court: 1, a: ["p1", "p2"], b: ["p3", "p4"], ta: "t1", tb: "t2", sets: [[15, 21], [21, 17], [21, 19]] }, { court: 2, a: ["p5", "p6"], b: ["p7", "p8"], ta: "t3", tb: "t4", sa: 21, sb: 10 }] }], settings: { teamMode: "fixed" } });
 const tS = L.computeTeamStandings(stT);
 ok(tS.find(x => x.id === "t1").V === 1 && tS.find(x => x.id === "t1").PM === 57 && tS.find(x => x.id === "t3").V === 1 && tS.find(x => x.id === "t3").PM === 21, "équipes fixes : sets et set unique dans la même manche");
+// Composer une manche à la main : échanges sur les terrains et avec le repos ; en « fixes + tirage », l'étiquette de paire suit
+const rc = { rest: ["p9"], matches: [{ court: 1, a: ["p1", "p2"], b: ["p3", "p4"], sa: null, sb: null }, { court: 2, a: ["p5", "p6"], b: ["p7", "p8"], sa: null, sb: null }] };
+const stC = { settings: { teamMode: "melee" }, teams: [] };
+ok(L.swapInRound(stC, rc, "p2", "p7") && rc.matches[0].a.join() === "p1,p7" && rc.matches[1].b.join() === "p2,p8", "échange entre deux terrains");
+ok(L.swapInRound(stC, rc, "p9", "p1") && rc.rest.join() === "p1" && rc.matches[0].a[0] === "p9", "échange avec un joueur au repos");
+ok(!L.swapInRound(stC, rc, "p1", "p1") && !L.swapInRound(stC, rc, "p1", "p99"), "échange impossible refusé");
+const stH = { settings: { teamMode: "hybrid" }, teams: [{ id: "t1", p: ["p1", "p2"] }] };
+const rh = { rest: [], matches: [{ court: 1, a: ["p1", "p2"], b: ["p3", "p4"], ta: "t1", sa: null, sb: null }] };
+L.swapInRound(stH, rh, "p2", "p3");
+ok(!rh.matches[0].ta && !rh.matches[0].tb, "fixes + tirage : paire séparée, étiquette retirée");
+L.swapInRound(stH, rh, "p2", "p3");
+ok(rh.matches[0].ta === "t1", "fixes + tirage : paire reformée, étiquette remise");
+const rr = { rest: [], matches: [{ court: 1, a: ["p1", "p2"], b: ["p3", "p4"] }, { court: 2, a: ["p5"], b: ["p6"] }, { court: 3, a: ["p7"], b: ["p8"] }] };
+ok(L.removeRoundMatch(rr, 1) && rr.rest.join() === "p5,p6" && rr.matches.map(m => m.court).join() === "1,2", "retirer un match : joueurs au repos, terrains renumérotés");
+ok(L.addRestSingle(rr, "p5", "p6") && rr.rest.length === 0 && rr.matches[2].a[0] === "p5" && rr.matches[2].court === 3, "simple avec deux joueurs au repos");
+ok(!L.addRestSingle(rr, "p5", "p6") && L.removeRoundMatch(rr, 0) && L.removeRoundMatch(rr, 0) && !L.removeRoundMatch(rr, 0), "au moins un match reste");
+console.log("Composer à la main : échanges, match retiré, simple ajouté, étiquettes de paires fixes.");
 console.log("2 sets gagnants : 2–0 et 2–1 terminés, 1–1 en attente du 3e set, set impossible ou 3e set en trop signalés, victoire au nombre de sets.");
 
 // Formats de finale en mêlée : double mixte, classement mixte
