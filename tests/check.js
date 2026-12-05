@@ -18,7 +18,7 @@ console.log("Syntaxe du script : OK");
 
 // 2) Logique pure
 const logic = script.split("/* LOGIC-START */")[1].split("/* LOGIC-END */")[0];
-const L = new Function(logic + "\nreturn { emptyState, normalizeState, normName, parseRoster, planFormat, generateRound, computeStandings, buildFinals, scoreState, scoreProblem, finalSeeds, makeFinal, finalWinner, drawPairs, teamFormat, activeTeams, computeTeamStandings, hybridFormat, makeGrandFinal, grandKinds, grandStale, matchScore, scoreText, hasScore, isSetsMatch, swapInRound, removeRoundMatch, addRestSingle, swapTeamsInRound, addRestTeamMatch, finalKeys, syncSemis, semiStale };")();
+const L = new Function(logic + "\nreturn { emptyState, normalizeState, normName, parseRoster, planFormat, generateRound, computeStandings, buildFinals, scoreState, scoreProblem, finalSeeds, makeFinal, finalWinner, drawPairs, teamFormat, activeTeams, computeTeamStandings, hybridFormat, makeGrandFinal, grandKinds, grandStale, matchScore, scoreText, hasScore, isSetsMatch, swapInRound, removeRoundMatch, addRestSingle, swapTeamsInRound, addRestTeamMatch, finalKeys, syncSemis, semiStale, teamFinalPlaces };")();
 
 // Générateur pseudo-aléatoire déterministe pour l'exemple
 function mulberry(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -289,6 +289,20 @@ ok(FS.T.tb === nid(3) && L.semiStale(FS, S2, "T") && !L.semiStale(FS, S2, "P"), 
 const backFS = L.normalizeState(Object.assign({}, nine.s, { finals: Object.assign({ date: "2026-12-05", afterRound: 4 }, FS) }));
 ok(backFS.finals.S1 && backFS.finals.S2 && backFS.finals.T && backFS.finals.P && backFS.finals.C1 && backFS.finals.place && backFS.finals.C1.seedA[0] === 5 && backFS.finals.S1.seedB[0] === 4, "finales par équipes relues");
 ok(L.normalizeState(Object.assign({}, nine.s, { finals: { S1: fsd.S1, S2: fsd.S2, date: "x" } })).finals.S2.tb === nid(2), "demi-finales seules relues");
+// Classement final : places décidées par la finale, la 3e place et les matchs de classement
+const win = (m, k) => { m.sets = k === "a" ? [[21, 10], [21, 10], [null, null]] : [[10, 21], [10, 21], [null, null]]; };
+const stP = Object.assign({}, withF("demi", true), { finals: Object.assign({ place: true }, JSON.parse(JSON.stringify(fsd))) });
+let pl0 = L.teamFinalPlaces(stP, S2);
+ok(pl0.length === 7 && pl0.every(x => x.place === x.seed) && !pl0[0].sure && pl0[6].sure, "classement final : avant les finales, les places du classement");
+win(stP.finals.S1, "b"); win(stP.finals.S2, "a"); L.syncSemis(stP.finals, S2);
+win(stP.finals.T, "b"); win(stP.finals.P, "a"); win(stP.finals.C1, "b");
+pl0 = L.teamFinalPlaces(stP, S2);
+const placeOf = id => pl0.find(x => x.id === id).place;
+ok(placeOf(nid(3)) === 1 && placeOf(nid(1)) === 2 && placeOf(nid(0)) === 3 && placeOf(nid(2)) === 4 && placeOf(nid(5)) === 5 && placeOf(nid(4)) === 6 && placeOf(nid(6)) === 7 && pl0.slice(0, 6).every(x => x.sure), "classement final : finale, 3e place et match pour la 5e place");
+const stQ = Object.assign({}, withF("demi", false), { finals: JSON.parse(JSON.stringify(L.buildFinals(withF("demi", false)))) });
+win(stQ.finals.S1, "a"); win(stQ.finals.S2, "a"); L.syncSemis(stQ.finals, S2); win(stQ.finals.T, "a");
+const plQ = L.teamFinalPlaces(stQ, S2);
+ok(plQ[0].id === nid(0) && plQ[1].id === nid(1) && plQ[2].place === 3 && plQ[3].place === 3 && plQ[2].tie && plQ[3].tie, "classement final : sans 3e place, perdants des demies 3es ex aequo");
 console.log("Finales par équipes : finale directe, demi-finales, 3e place et matchs de classement.");
 const backT = L.normalizeState(JSON.parse(JSON.stringify(six.s)));
 ok(backT.teams.length === 6 && backT.settings.teamMode === "fixed" && backT.rounds[0].matches[0].ta === six.s.rounds[0].matches[0].ta && L.activeTeams(backT).length === 6, "normalizeState garde les équipes");

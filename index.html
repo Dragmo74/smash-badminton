@@ -592,6 +592,26 @@ tr.r-row[aria-expanded="true"] td { background: var(--surface-2); border-bottom-
 .mv-eq { color: var(--muted); font-weight: 400; }
 .mv-new { color: var(--link); font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
 .rank td.ga-pos { color: var(--ok); }
+/* ---------- Podium et classement final ---------- */
+.podium-box { display: grid; gap: 14px; padding: 16px 16px 14px; }
+.podium { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 8px; border-bottom: 2px solid var(--rule); }
+.pod { display: flex; flex-direction: column; min-width: 0; text-align: center; }
+.pod-who { display: grid; gap: 2px; padding-bottom: 8px; }
+.pod-names { font-weight: 700; font-size: 14.5px; line-height: 1.2; overflow-wrap: anywhere; }
+.pod-1 .pod-names { font-size: 16px; }
+.pod-team { font-size: 10.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+.pod-wait { font-size: 12.5px; color: var(--muted); }
+.pod-block { display: grid; place-items: center; border-radius: 10px 10px 0 0; font-family: var(--font-display); font-weight: 800; font-size: 34px; line-height: 1; }
+.pod-1 .pod-block { height: 104px; background: var(--shuttle); color: var(--shuttle-ink); }
+.pod-2 .pod-block { height: 78px; background: color-mix(in srgb, var(--muted) 28%, var(--surface)); color: var(--ink); }
+.pod-3 .pod-block { height: 58px; background: color-mix(in srgb, #B8743A 50%, var(--surface)); color: var(--ink); }
+.fplaces { list-style: none; margin: 0; padding: 0; display: grid; }
+.fp { display: flex; align-items: baseline; gap: 10px; padding: 7px 0; border-top: 1px solid var(--rule); font-size: 14.5px; }
+.fp:first-child { border-top: 0; }
+.fp-rk { flex: none; min-width: 34px; font-family: var(--font-display); font-weight: 800; font-size: 17px; }
+.fp-who { flex: 1 1 auto; min-width: 0; }
+.fp-top .fp-who { font-weight: 700; }
+.fp-wait { flex: none; font-size: 12px; font-weight: 700; color: var(--muted); }
 .rank td.sets { color: var(--muted); font-size: 14px; }
 .rank td.ga-neg { color: var(--danger); }
 .rank td.ga { font-weight: 700; }
@@ -1498,6 +1518,36 @@ function syncSemis(F, rules) {
     if (!sameTeams(m, o[w])) { F[k] = semiMatch(o[w][0], o[w][1]); changed = true; }
   });
   return changed;
+}
+/* Classement final en équipes fixes, après les finales : chaque équipe à sa place.
+   La finale décide des places 1 et 2, le match pour la 3e place des places 3 et 4 (sans lui, les deux perdants des demies sont 3es ex aequo),
+   chaque match de classement des deux places qu'il joue ; les autres équipes gardent leur place au classement.
+   sure : place acquise (false tant que le match qui la décide n'est pas joué) ; tie : place partagée */
+function teamFinalPlaces(st, rules) {
+  const F = st.finals;
+  if (!F || !(F.T || F.S1)) return [];
+  const rows = teamFinalSeeds(computeTeamStandings(st), 999);
+  const P = new Map(rows.map((x, i) => [x.id, { id: x.id, name: x.name, seed: i + 1, place: i + 1, sure: true, tie: false }]));
+  const set = (id, place, sure, tie) => { const x = P.get(id); if (x) Object.assign(x, { place, sure, tie: !!tie }); };
+  const settle = (m, hi) => {
+    if (!m) return;
+    const w = finalWinner(m, rules);
+    if (!w) { set(m.ta, hi, false); set(m.tb, hi + 1, false); return; }
+    set(m["t" + w], hi, true);
+    set(m[w === "a" ? "tb" : "ta"], hi + 1, true);
+  };
+  if (F.S1 && F.S2) {
+    const o = semiOutcome(F, rules);
+    if (!o) [F.S1, F.S2].forEach(m => { set(m.ta, m.seedA[0], false); set(m.tb, m.seedB[0], false); });
+    else {
+      o.win.forEach((x, i) => set(x.id, i + 1, false));
+      o.lose.forEach(x => set(x.id, 3, !F.place, !F.place));
+    }
+  }
+  settle(F.T, 1);
+  settle(F.P, 3);
+  finalKeys(F).filter(k => k[0] === "C").forEach(k => settle(F[k], F[k].seedA[0]));
+  return Array.from(P.values()).sort((x, y) => x.place - y.place || x.seed - y.seed);
 }
 /* Finale (T) ou 3e place (P) déjà jouée qui ne réunit plus les bonnes équipes après une demie corrigée */
 function semiStale(F, rules, k) {
@@ -2612,6 +2662,7 @@ function viewTeamRanking() {
   const ctx = rankContext(), rows = ctx.rows;
   let h = `<section class="view-head"><div><h1 class="h-display">Classement</h1><p class="lead">${rankLead(ctx, " des équipes")}</p></div>${ctx.n && rows.length ? `<button type="button" class="btn btn-small" data-act="copy-rank">${ICON.copy}<span>Copier</span></button>` : ""}</section>`;
   if (!ctx.n || !rows.length) return h;
+  h += podiumSection();
   h += rankRoundNav(ctx);
   const nq = state.settings.teamFinal === "demi" && teamFinalSeeds(rows, 4).length === 4 ? 4 : 2;
   const quals = ctx.isCurrent ? teamFinalSeeds(rows, nq) : [], qual = new Set(quals.map(x => x.id));
@@ -2763,6 +2814,23 @@ function teamFinalSlot() {
     : '<section class="panel pad"><h2 class="h-section">Match pour la 3e place</h2><p class="hint">Il se crée avec la finale, entre les perdants des demi-finales.</p></section>';
   return h;
 }
+/* Podium et classement final (équipes fixes), dès que la finale a un vainqueur */
+function podiumSection() {
+  const F = state.finals, rules = finalRules();
+  if (!F || finalsFormat() !== "team" || !finalWinner(F.T, rules)) return "";
+  const list = teamFinalPlaces(state, rules);
+  const step = n => {
+    const xs = list.filter(x => x.place === n && x.sure);
+    const who = xs.length ? xs.map(x => `<span class="pod-names">${esc(x.name)}</span><span class="pod-team">${esc(teamLabel(x.id))}</span>`).join("")
+      : `<span class="pod-wait">${F.P ? "Match pour la 3e place à jouer" : "À jouer"}</span>`;
+    const label = `${ordT(n)} place${xs.length > 1 ? " ex aequo" : ""} : ${xs.length ? xs.map(x => x.name).join(", ") : "à jouer"}`;
+    return `<li class="pod pod-${n}" aria-label="${esc(label)}"><div class="pod-who">${who}</div><div class="pod-block" aria-hidden="true">${n}</div></li>`;
+  };
+  const rows = list.map(x => `<li class="fp${x.place <= 3 && x.sure ? " fp-top" : ""}"><span class="fp-rk">${ordT(x.place)}${x.tie ? " ex aequo" : ""}</span><span class="fp-who">${esc(x.name)} <span class="srank srank-T">Éq. ${teamNum(x.id)}</span></span>${x.sure ? "" : '<span class="fp-wait">à jouer</span>'}</li>`).join("");
+  return `<section class="panel podium-box"><h2 class="h-section">Classement final</h2>
+    <ol class="podium">${step(2)}${step(1)}${step(3)}</ol>
+    <ol class="fplaces">${rows}</ol></section>`;
+}
 function redoSemiMatch(k) {
   const F = state.finals;
   if (readOnly || !F || !F.S1 || (k !== "T" && k !== "P")) return;
@@ -2814,6 +2882,7 @@ function viewFinals() {
       h += `<p class="hint">${blocked || (many ? "Les finales figent le classement actuel. Vous pourrez les annuler pour rejouer une manche ou changer de format." : "La finale fige le classement actuel. Vous pourrez l’annuler pour rejouer une manche ou changer de format.")}</p>`;
     }
   } else if (F && teamMode) {
+    h += `<div id="podium-slot">${podiumSection()}</div>`;
     if (F.S1) h += ["S1", "S2"].map(k => `<section class="final">${courtCard("f" + k, F[k], { title: finalTitle(k), tags: teamTags(F[k]), final: true })}</section>`).join("") + `<div id="tf-slot">${teamFinalSlot()}</div>`;
     else {
       h += `<section class="final">${courtCard("fT", F.T, { title: "Finale", tags: teamTags(F.T), final: true })}<div id="champ-T">${championInner("T")}</div></section>`;
@@ -3440,6 +3509,8 @@ function setScore(ref, side, val, si) {
   else {
     const slot = document.getElementById("champ-" + ref.slice(1));
     if (slot) slot.innerHTML = championInner(ref.slice(1));
+    const pod = document.getElementById("podium-slot");
+    if (pod) pod.innerHTML = podiumSection();
     /* Demi-finale : la finale et le match pour la 3e place s'affichent, sans redessiner la demie en cours de saisie */
     const tf = semi && document.getElementById("tf-slot");
     if (tf) tf.innerHTML = teamFinalSlot();
@@ -3539,6 +3610,11 @@ function resultsText() {
     const l = w === "a" ? "b" : "a";
     lines.push(`${title} : ${nm(w)} ${f[w].length > 1 ? "battent" : "bat"} ${nm(l)} ${scoreText(f, w, finalRules())}`);
   });
+  /* Équipes fixes : classement final une fois la finale jouée */
+  if (finalsFormat() === "team" && finalWinner(F.T, finalRules())) {
+    lines.push("", "Classement final");
+    teamFinalPlaces(state, finalRules()).forEach(x => lines.push(`${ordT(x.place)}${x.tie ? " ex aequo" : ""} : ${x.name} (${teamLabel(x.id)})${x.sure ? "" : " · à jouer"}`));
+  }
   return lines.join("\n");
 }
 
