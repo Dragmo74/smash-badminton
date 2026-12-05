@@ -594,17 +594,46 @@ tr.r-row[aria-expanded="true"] td { background: var(--surface-2); border-bottom-
 .rank td.ga-pos { color: var(--ok); }
 /* ---------- Podium et classement final ---------- */
 .podium-box { display: grid; gap: 14px; padding: 16px 16px 14px; }
-.podium { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 8px; border-bottom: 2px solid var(--rule); }
-.pod { display: flex; flex-direction: column; min-width: 0; text-align: center; }
-.pod-who { display: grid; gap: 2px; padding-bottom: 8px; }
+/* Podium en 3D (CSS seulement) : chaque marche est un bloc (face avant, dessus, côtés) vu d'un peu au-dessus */
+.podium {
+  list-style: none; margin: 0; padding: 4px 6px 0;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 12px;
+  perspective: 560px; perspective-origin: 50% -130%; transform-style: preserve-3d;
+  background: radial-gradient(ellipse 60% 100% at 50% 100%, color-mix(in srgb, black 22%, transparent), transparent 70%) no-repeat 50% 100% / 100% 22px;
+}
+.pod { display: flex; flex-direction: column; min-width: 0; text-align: center; transform-style: preserve-3d; }
+.pod-who { display: grid; gap: 2px; padding-bottom: 28px; transform: translateZ(18px); }
 .pod-names { font-weight: 700; font-size: 14.5px; line-height: 1.2; overflow-wrap: anywhere; }
 .pod-1 .pod-names { font-size: 16px; }
 .pod-team { font-size: 10.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
 .pod-wait { font-size: 12.5px; color: var(--muted); }
-.pod-block { display: grid; place-items: center; border-radius: 10px 10px 0 0; font-family: var(--font-display); font-weight: 800; font-size: 34px; line-height: 1; }
-.pod-1 .pod-block { height: 104px; background: var(--shuttle); color: var(--shuttle-ink); }
-.pod-2 .pod-block { height: 78px; background: color-mix(in srgb, var(--muted) 28%, var(--surface)); color: var(--ink); }
-.pod-3 .pod-block { height: 58px; background: color-mix(in srgb, #B8743A 50%, var(--surface)); color: var(--ink); }
+.pod-1 { --pc: var(--shuttle); --pc-ink: var(--shuttle-ink); --h: 104px; }
+.pod-2 { --pc: color-mix(in srgb, var(--muted) 42%, var(--surface)); --pc-ink: var(--ink); --h: 78px; }
+.pod-3 { --pc: color-mix(in srgb, #B8743A 62%, var(--surface)); --pc-ink: var(--ink); --h: 58px; }
+.pod-block { --d: 34px; position: relative; height: var(--h); transform-style: preserve-3d; transform-origin: bottom; }
+.pb { position: absolute; display: block; }
+.pb-front {
+  inset: 0; transform: translateZ(calc(var(--d) / 2));
+  display: grid; place-items: center;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--pc) 88%, white), var(--pc) 40%, color-mix(in srgb, var(--pc) 86%, black));
+  color: var(--pc-ink); font-family: var(--font-display); font-weight: 800; font-size: 36px; line-height: 1;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, white 45%, transparent);
+}
+.pb-top { left: 0; right: 0; top: 0; height: var(--d); transform-origin: top; transform: translateZ(calc(var(--d) / -2)) rotateX(90deg); background: color-mix(in srgb, var(--pc) 62%, white); }
+.pb-left, .pb-right { top: 0; bottom: 0; width: var(--d); background: color-mix(in srgb, var(--pc) 66%, black); }
+.pb-right { left: 100%; transform-origin: left; transform: translateZ(calc(var(--d) / 2)) rotateY(90deg); }
+.pb-left { right: 100%; transform-origin: right; transform: translateZ(calc(var(--d) / 2)) rotateY(-90deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .pod-block { animation: pod-rise .7s cubic-bezier(.2, .8, .2, 1) both; }
+  .pod-2 .pod-block { animation-delay: .15s; }
+  .pod-3 .pod-block { animation-delay: .3s; }
+  .pod-who { animation: pod-fade .5s ease-out both; }
+  .pod-1 .pod-who { animation-delay: .55s; }
+  .pod-2 .pod-who { animation-delay: .65s; }
+  .pod-3 .pod-who { animation-delay: .75s; }
+}
+@keyframes pod-rise { from { transform: scaleY(.05); } }
+@keyframes pod-fade { from { opacity: 0; } }
 .fplaces { list-style: none; margin: 0; padding: 0; display: grid; }
 .fp { display: flex; align-items: baseline; gap: 10px; padding: 7px 0; border-top: 1px solid var(--rule); font-size: 14.5px; }
 .fp:first-child { border-top: 0; }
@@ -2815,19 +2844,26 @@ function teamFinalSlot() {
   return h;
 }
 /* Podium et classement final (équipes fixes), dès que la finale a un vainqueur */
-function podiumSection() {
+function podiumPlaces() {
   const F = state.finals, rules = finalRules();
-  if (!F || finalsFormat() !== "team" || !finalWinner(F.T, rules)) return "";
-  const list = teamFinalPlaces(state, rules);
+  return !F || finalsFormat() !== "team" || !finalWinner(F.T, rules) ? null : teamFinalPlaces(state, rules);
+}
+function podiumKey() {
+  const list = podiumPlaces();
+  return list ? list.map(x => [x.id, x.place, x.sure ? 1 : 0, x.tie ? 1 : 0].join(":")).join("|") : "";
+}
+function podiumSection() {
+  const F = state.finals, list = podiumPlaces();
+  if (!list) return "";
   const step = n => {
     const xs = list.filter(x => x.place === n && x.sure);
     const who = xs.length ? xs.map(x => `<span class="pod-names">${esc(x.name)}</span><span class="pod-team">${esc(teamLabel(x.id))}</span>`).join("")
       : `<span class="pod-wait">${F.P ? "Match pour la 3e place à jouer" : "À jouer"}</span>`;
     const label = `${ordT(n)} place${xs.length > 1 ? " ex aequo" : ""} : ${xs.length ? xs.map(x => x.name).join(", ") : "à jouer"}`;
-    return `<li class="pod pod-${n}" aria-label="${esc(label)}"><div class="pod-who">${who}</div><div class="pod-block" aria-hidden="true">${n}</div></li>`;
+    return `<li class="pod pod-${n}" aria-label="${esc(label)}"><div class="pod-who">${who}</div><div class="pod-block" aria-hidden="true"><span class="pb pb-top"></span><span class="pb pb-left"></span><span class="pb pb-right"></span><span class="pb pb-front">${n}</span></div></li>`;
   };
   const rows = list.map(x => `<li class="fp${x.place <= 3 && x.sure ? " fp-top" : ""}"><span class="fp-rk">${ordT(x.place)}${x.tie ? " ex aequo" : ""}</span><span class="fp-who">${esc(x.name)} <span class="srank srank-T">Éq. ${teamNum(x.id)}</span></span>${x.sure ? "" : '<span class="fp-wait">à jouer</span>'}</li>`).join("");
-  return `<section class="panel podium-box"><h2 class="h-section">Classement final</h2>
+  return `<section class="panel podium-box" data-key="${esc(podiumKey())}"><h2 class="h-section">Classement final</h2>
     <ol class="podium">${step(2)}${step(1)}${step(3)}</ol>
     <ol class="fplaces">${rows}</ol></section>`;
 }
@@ -3509,8 +3545,9 @@ function setScore(ref, side, val, si) {
   else {
     const slot = document.getElementById("champ-" + ref.slice(1));
     if (slot) slot.innerHTML = championInner(ref.slice(1));
+    /* Podium : redessiné seulement si les places changent, pour ne pas relancer son animation à chaque chiffre */
     const pod = document.getElementById("podium-slot");
-    if (pod) pod.innerHTML = podiumSection();
+    if (pod) { const box = pod.querySelector(".podium-box"); if ((box ? box.dataset.key : "") !== podiumKey()) pod.innerHTML = podiumSection(); }
     /* Demi-finale : la finale et le match pour la 3e place s'affichent, sans redessiner la demie en cours de saisie */
     const tf = semi && document.getElementById("tf-slot");
     if (tf) tf.innerHTML = teamFinalSlot();
