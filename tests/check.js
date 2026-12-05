@@ -18,7 +18,7 @@ console.log("Syntaxe du script : OK");
 
 // 2) Logique pure
 const logic = script.split("/* LOGIC-START */")[1].split("/* LOGIC-END */")[0];
-const L = new Function(logic + "\nreturn { emptyState, normalizeState, normName, parseRoster, planFormat, generateRound, computeStandings, buildFinals, scoreState, scoreProblem, finalSeeds, makeFinal, finalWinner, drawPairs, teamFormat, activeTeams, computeTeamStandings, hybridFormat, makeGrandFinal, grandKinds, grandStale, matchScore, scoreText, hasScore, isSetsMatch, swapInRound, removeRoundMatch, addRestSingle, swapTeamsInRound, addRestTeamMatch };")();
+const L = new Function(logic + "\nreturn { emptyState, normalizeState, normName, parseRoster, planFormat, generateRound, computeStandings, buildFinals, scoreState, scoreProblem, finalSeeds, makeFinal, finalWinner, drawPairs, teamFormat, activeTeams, computeTeamStandings, hybridFormat, makeGrandFinal, grandKinds, grandStale, matchScore, scoreText, hasScore, isSetsMatch, swapInRound, removeRoundMatch, addRestSingle, swapTeamsInRound, addRestTeamMatch, finalKeys, syncSemis, semiStale };")();
 
 // Générateur pseudo-aléatoire déterministe pour l'exemple
 function mulberry(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -252,6 +252,33 @@ ok(trows.length === 6 && trows.every((x, i) => i === 0 || trows[i - 1].Pts >= x.
 const tfin = L.buildFinals(six.s);
 ok(tfin.T && !tfin.H && !tfin.F && tfin.T.ta === trows[0].id && tfin.T.tb === trows[1].id, "finale : 1re équipe contre 2e");
 console.log("Finale par équipes :", trows[0].name, "contre", trows[1].name);
+// Finales en équipes fixes : demi-finales, finale créée d'après les vainqueurs, matchs de classement
+const nine = fixedSim(7, 4, 0, 21), nrows = L.computeTeamStandings(nine.s), nid = i => nrows[i].id;
+const withF = (tf, pm) => Object.assign({}, nine.s, { settings: Object.assign({}, nine.s.settings, { teamFinal: tf, placeMatches: pm }) });
+const fd = L.buildFinals(withF("finale", false));
+ok(fd.T && fd.T.ta === nid(0) && !fd.S1 && !fd.P && L.finalKeys(fd).join() === "T", "finale directe seule");
+const fdp = L.buildFinals(withF("finale", true));
+ok(fdp.P.ta === nid(2) && fdp.P.tb === nid(3) && fdp.C1.ta === nid(4) && fdp.C1.tb === nid(5) && fdp.C1.seedA[0] === 5 && !fdp.C2, "finale directe + classement (7 équipes) : 3e-4e, 5e-6e, la 7e sans match");
+const fsd = L.buildFinals(withF("demi", true));
+ok(!fsd.T && fsd.S1.ta === nid(0) && fsd.S1.tb === nid(3) && fsd.S1.seedB[0] === 4 && fsd.S2.ta === nid(1) && fsd.S2.tb === nid(2) && fsd.C1.ta === nid(4) && !fsd.C2 && !fsd.P, "demi-finales : 1re-4e, 2e-3e, classement à partir de la 5e");
+ok(L.buildFinals(withF("demi", false)).C1 === undefined, "demi-finales sans classement");
+const few3 = fixedSim(3, 3, 0, 5);
+ok(L.buildFinals(Object.assign({}, few3.s, { settings: Object.assign({}, few3.s.settings, { teamFinal: "demi" }) })).T, "moins de 4 équipes : finale directe");
+const FS = Object.assign({ place: true }, JSON.parse(JSON.stringify(fsd)));
+ok(!L.syncSemis(FS, S2) && !FS.T, "pas de finale tant que les demies ne sont pas jouées");
+FS.S1.sets = [[21, 10], [21, 12], [null, null]];
+FS.S2.sets = [[15, 21], [21, 19], [18, 21]];
+ok(L.syncSemis(FS, S2) && FS.T.ta === nid(0) && FS.T.tb === nid(2) && FS.T.seedB[0] === 3 && FS.P.ta === nid(1) && FS.P.tb === nid(3), "finale entre les vainqueurs, 3e place entre les perdants");
+FS.S1.sets = [[10, 21], [12, 21], [null, null]];
+ok(L.syncSemis(FS, S2) && FS.T.ta === nid(2) && FS.T.tb === nid(3), "demie corrigée : la finale sans score suit");
+FS.T.sets = [[21, 5], [null, null], [null, null]];
+FS.S1.sets = [[21, 10], [21, 12], [null, null]];
+L.syncSemis(FS, S2);
+ok(FS.T.tb === nid(3) && L.semiStale(FS, S2, "T") && !L.semiStale(FS, S2, "P"), "finale déjà commencée : gardée et signalée");
+const backFS = L.normalizeState(Object.assign({}, nine.s, { finals: Object.assign({ date: "2026-12-05", afterRound: 4 }, FS) }));
+ok(backFS.finals.S1 && backFS.finals.S2 && backFS.finals.T && backFS.finals.P && backFS.finals.C1 && backFS.finals.place && backFS.finals.C1.seedA[0] === 5 && backFS.finals.S1.seedB[0] === 4, "finales par équipes relues");
+ok(L.normalizeState(Object.assign({}, nine.s, { finals: { S1: fsd.S1, S2: fsd.S2, date: "x" } })).finals.S2.tb === nid(2), "demi-finales seules relues");
+console.log("Finales par équipes : finale directe, demi-finales, 3e place et matchs de classement.");
 const backT = L.normalizeState(JSON.parse(JSON.stringify(six.s)));
 ok(backT.teams.length === 6 && backT.settings.teamMode === "fixed" && backT.rounds[0].matches[0].ta === six.s.rounds[0].matches[0].ta && L.activeTeams(backT).length === 6, "normalizeState garde les équipes");
 
