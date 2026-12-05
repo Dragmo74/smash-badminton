@@ -18,7 +18,7 @@ console.log("Syntaxe du script : OK");
 
 // 2) Logique pure
 const logic = script.split("/* LOGIC-START */")[1].split("/* LOGIC-END */")[0];
-const L = new Function(logic + "\nreturn { emptyState, normalizeState, normName, parseRoster, planFormat, generateRound, computeStandings, buildFinals, scoreState, scoreProblem, finalSeeds, makeFinal, finalWinner, drawPairs, teamFormat, activeTeams, computeTeamStandings, hybridFormat, makeGrandFinal, grandKinds, grandStale };")();
+const L = new Function(logic + "\nreturn { emptyState, normalizeState, normName, parseRoster, planFormat, generateRound, computeStandings, buildFinals, scoreState, scoreProblem, finalSeeds, makeFinal, finalWinner, drawPairs, teamFormat, activeTeams, computeTeamStandings, hybridFormat, makeGrandFinal, grandKinds, grandStale, matchScore, scoreText, hasScore, isSetsMatch };")();
 
 // Générateur pseudo-aléatoire déterministe pour l'exemple
 function mulberry(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -110,6 +110,42 @@ ok(L.finalWinner({ sa: 21, sb: 20 }, R21) === null && L.finalWinner({ sa: 22, sb
 const ancien = sc => L.normalizeState({ players: [{ id: "p1", name: "A" }, { id: "p2", name: "B" }], rounds: [{ rest: [], matches: [{ court: 1, a: ["p1"], b: ["p2"], sa: sc[0], sb: sc[1] }] }], settings: { winPts: 3 } });
 ok(ancien([11, 7]).settings.scoreFormat === 0 && ancien([21, 15]).settings.scoreFormat === 21, "ancien tournoi : format libre seulement si nécessaire");
 console.log("Contrôle des scores : 21-19, 22-20 et 30-29 acceptés ; 21-20, 30-27 et 31-29 refusés.");
+
+// 2 sets gagnants : le 3e set seulement à un set partout, chaque set contrôlé, pas de nul
+const S2 = { allowDraw: false, scoreFormat: 21, setsToWin: 2 }, S1 = { allowDraw: false, scoreFormat: 21, setsToWin: 1 };
+const E = [null, null], setsM = sets => ({ a: ["p1"], b: ["p2"], sa: null, sb: null, sets });
+ok(L.isSetsMatch({ sa: null, sb: null }, S2) && !L.isSetsMatch({ sa: null, sb: null }, S1), "un match sans score suit le réglage");
+ok(!L.isSetsMatch({ sa: 21, sb: 15 }, S2) && L.isSetsMatch(setsM([[21, 15], E, E]), S1), "un match commencé garde son format");
+ok(L.scoreState({ sa: null, sb: null }, S2) === "empty" && L.scoreState(setsM([[21, 15], E, E]), S2) === "partial", "sets : vide, puis en cours");
+const m20 = L.matchScore(setsM([[21, 15], [21, 18], E]), S2);
+ok(m20.state === "done" && m20.win === "a" && m20.wa === 2 && m20.wb === 0 && m20.pa === 42 && m20.pb === 33, "sets : victoire 2–0, points cumulés");
+ok(L.scoreState(setsM([[21, 15], [18, 21], E]), S2) === "partial", "sets : à 1–1, le 3e set manque");
+const m21 = L.matchScore(setsM([[21, 5], [19, 21], [18, 21]]), S2);
+ok(m21.state === "done" && m21.win === "b" && m21.pa === 58 && m21.pb === 47, "sets : 1–2, le vainqueur a marqué moins de points");
+ok(L.scoreText(setsM([[21, 5], [19, 21], [18, 21]]), "b", S2) === "2–1 (5–21, 21–19, 21–18)", "sets : texte vu du vainqueur");
+ok(L.scoreText(setsM([[21, 15], E, E]), "a", S2) === "21–15", "sets : texte d'un match en cours");
+const mBad = L.matchScore(setsM([[21, 20], E, E]), S2);
+ok(mBad.state === "bad" && mBad.problem.startsWith("1er set, 21–20"), "sets : set impossible signalé avec son numéro");
+ok(L.matchScore(setsM([[21, 15], [21, 18], [21, 3]]), S2).state === "bad", "sets : 3e set en trop après 2–0");
+ok(L.scoreState(setsM([[21, 21], E, E]), Object.assign({}, S2, { allowDraw: true })) === "bad", "sets : pas d'égalité dans un set");
+ok(L.scoreState(setsM([E, [21, 15], [21, 15]]), S2) === "partial", "sets : le 1er set manque");
+ok(L.scoreState(setsM([[7, 3], [2, 7], [7, 1]]), { allowDraw: false, scoreFormat: 0, setsToWin: 2 }) === "done", "sets en format libre");
+ok(L.finalWinner(setsM([[21, 5], [19, 21], [18, 21]]), S2) === "b" && L.finalWinner(setsM([[21, 5], [19, 21], E]), S2) === null, "finale en sets");
+ok(L.hasScore(setsM([[21, null], E, E])) && !L.hasScore(setsM([E, E, E])) && !L.hasScore({ sa: null, sb: null }), "hasScore");
+// Classement : victoire au nombre de sets, points de tous les sets
+const stS = L.normalizeState({ players: [{ id: "p1", name: "A" }, { id: "p2", name: "B" }], rounds: [{ rest: [], matches: [{ court: 1, a: ["p1"], b: ["p2"], sa: 3, sb: 4, sets: [[21, 5], [19, 21], [18, 21]] }] }] });
+ok(stS.settings.setsToWin === 2, "ancien état sans réglage : 2 sets gagnants");
+ok(stS.rounds[0].matches[0].sa === null && stS.rounds[0].matches[0].sets[2][1] === 21, "normalizeState garde les sets et vide sa / sb");
+const rS = L.computeStandings(stS), rA = rS.find(x => x.id === "p1"), rB = rS.find(x => x.id === "p2");
+ok(rB.V === 1 && rB.Pts === 3 && rA.D === 1 && rA.PM === 58 && rA.PE === 47 && rB.diff === -11 && rS[0].id === "p2", "classement en sets");
+ok(L.normalizeState({ players: [{ id: "p1", name: "A" }, { id: "p2", name: "B" }], rounds: [{ rest: [], matches: [{ court: 1, a: ["p1"], b: ["p2"], sets: [[null, null]] }] }], settings: { setsToWin: 1 } }).rounds[0].matches[0].sets === undefined, "sets vides retirés");
+ok(L.normalizeState({ settings: { setsToWin: 1 } }).settings.setsToWin === 1 && L.emptyState().settings.setsToWin === 2, "réglage setsToWin");
+// Mélange : un match en un set et un en sets dans la même manche, équipes fixes
+const stT = L.normalizeState({ players: ["A", "B", "C", "D", "E", "F", "G", "H"].map((n, i) => ({ id: "p" + (i + 1), name: n })), teams: [{ id: "t1", p: ["p1", "p2"] }, { id: "t2", p: ["p3", "p4"] }, { id: "t3", p: ["p5", "p6"] }, { id: "t4", p: ["p7", "p8"] }],
+  rounds: [{ rest: [], matches: [{ court: 1, a: ["p1", "p2"], b: ["p3", "p4"], ta: "t1", tb: "t2", sets: [[15, 21], [21, 17], [21, 19]] }, { court: 2, a: ["p5", "p6"], b: ["p7", "p8"], ta: "t3", tb: "t4", sa: 21, sb: 10 }] }], settings: { teamMode: "fixed" } });
+const tS = L.computeTeamStandings(stT);
+ok(tS.find(x => x.id === "t1").V === 1 && tS.find(x => x.id === "t1").PM === 57 && tS.find(x => x.id === "t3").V === 1 && tS.find(x => x.id === "t3").PM === 21, "équipes fixes : sets et set unique dans la même manche");
+console.log("2 sets gagnants : 2–0 et 2–1 terminés, 1–1 en attente du 3e set, set impossible ou 3e set en trop signalés, victoire au nombre de sets.");
 
 // Formats de finale en mêlée : double mixte, classement mixte
 const topF = rows.filter(x => x.sex === "F").slice(0, 4).map(x => x.id), top = rows.slice(0, 4).map(x => x.id);

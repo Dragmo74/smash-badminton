@@ -460,6 +460,12 @@ textarea.field { padding: 10px 12px; min-height: 124px; resize: vertical; line-h
 }
 .score.is-win { background: var(--shuttle); color: var(--shuttle-ink); }
 @media (max-width: 380px) { .score { width: 46px; height: 42px; font-size: 27px; } }
+/* 2 sets gagnants : une ligne par set, plus compacte */
+.scoreboard.is-sets { flex-direction: column; gap: 3px; padding: 3px; border-radius: 10px; }
+.sb-row { display: flex; align-items: center; gap: 3px; }
+.sb-row[hidden] { display: none; }
+.score.score-set { width: 40px; height: 33px; border-radius: 7px; font-size: 22px; }
+@media (max-width: 380px) { .score.score-set { width: 38px; height: 31px; font-size: 21px; } }
 .score::placeholder { color: color-mix(in srgb, var(--score-ink) 30%, transparent); }
 .score:focus { outline: 3px solid var(--shuttle); outline-offset: 2px; }
 .score[readonly] { box-shadow: none; }
@@ -489,6 +495,8 @@ textarea.field { padding: 10px 12px; min-height: 124px; resize: vertical; line-h
 .sl-win { color: var(--ink); font-weight: 700; }
 .sl-tag { display: block; font-size: 11px; font-weight: 700; color: var(--link); }
 .sl-score { display: grid; justify-items: center; min-width: 62px; font-family: var(--font-display); font-weight: 800; font-size: 21px; line-height: 1; font-variant-numeric: tabular-nums; }
+.sl-sets { margin-top: 3px; font-family: var(--font-body); font-size: 11.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.sl-sets.sl-sets-only { margin-top: 0; font-size: 13px; color: inherit; }
 .sl-score.todo { font-family: var(--font-body); font-size: 12.5px; font-weight: 700; color: var(--muted); }
 .sl-score.warn { color: var(--warn); }
 .sl-note { margin-top: 2px; font-family: var(--font-body); font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
@@ -728,7 +736,7 @@ const DEFAULTS = Object.freeze({
   courts: 0, fillSingles: true,
   partnerWeight: 250, opponentWeight: 35, tries: 4000,
   teamMode: "melee", mixedTeams: false,
-  scoreFormat: 21,
+  scoreFormat: 21, setsToWin: 2,
   finalFormat: "sexes"
 });
 /* Formats de finale en mêlée (voir buildFinals) */
@@ -762,6 +770,8 @@ function normSettings(s) {
     teamMode: s.teamMode === "fixed" || s.teamMode === "hybrid" ? s.teamMode : "melee",
     mixedTeams: s.mixedTeams === true,
     scoreFormat: SCORE_FORMATS.includes(Number(s.scoreFormat)) && s.scoreFormat !== null && s.scoreFormat !== "" ? Number(s.scoreFormat) : DEFAULTS.scoreFormat,
+    /* 1 = un set ; 2 = 2 sets gagnants (absent des anciens états : 2, les scores déjà saisis en un set restent en un set) */
+    setsToWin: Number(s.setsToWin) === 1 ? 1 : 2,
     finalFormat: FINAL_FORMATS.includes(s.finalFormat) ? s.finalFormat : DEFAULTS.finalFormat
   };
 }
@@ -770,6 +780,19 @@ function scoreVal(v) {
   if (v === null || v === undefined || v === "") return null;
   const n = Number(v);
   return Number.isInteger(n) && n >= 0 && n <= 99 ? n : null;
+}
+
+/* Sets d'un match en 2 sets gagnants : trois paires [a, b] ; null si rien n'est saisi */
+function normSets(v) {
+  if (!Array.isArray(v)) return null;
+  const s = [0, 1, 2].map(i => Array.isArray(v[i]) ? [scoreVal(v[i][0]), scoreVal(v[i][1])] : [null, null]);
+  return s.some(x => x[0] != null || x[1] != null) ? s : null;
+}
+/* Un match lu : en sets, sa et sb restent vides */
+function withSets(x, raw) {
+  const sets = normSets(raw.sets);
+  if (sets) { x.sets = sets; x.sa = null; x.sb = null; }
+  return x;
 }
 
 function idList(a, ok) {
@@ -785,19 +808,19 @@ function normFinal(f, ok) {
   const a = idList(f.a, ok).slice(0, 2), b = idList(f.b, ok).slice(0, 2);
   if (!a.length || a.length !== b.length) return null;
   const seeds = (s, n, def) => Array.isArray(s) && s.length === n ? s.map(x => clampInt(x, 1, 99, 1)) : def;
-  return {
+  return withSets({
     a, b,
     seedA: seeds(f.seedA, a.length, a.length === 2 ? [1, 4] : [1]),
     seedB: seeds(f.seedB, b.length, b.length === 2 ? [2, 3] : [2]),
     sa: scoreVal(f.sa), sb: scoreVal(f.sb)
-  };
+  }, f);
 }
 
 function normTeamFinal(f, ok, tok) {
   if (!f || typeof f !== "object" || !tok.has(f.ta) || !tok.has(f.tb) || f.ta === f.tb) return null;
   const a = idList(f.a, ok).slice(0, 2), b = idList(f.b, ok).slice(0, 2);
   if (!a.length || !b.length) return null;
-  return { ta: f.ta, tb: f.tb, a, b, seedA: [1], seedB: [2], sa: scoreVal(f.sa), sb: scoreVal(f.sb) };
+  return withSets({ ta: f.ta, tb: f.tb, a, b, seedA: [1], seedB: [2], sa: scoreVal(f.sa), sb: scoreVal(f.sb) }, f);
 }
 
 function normalizeState(raw) {
@@ -837,7 +860,7 @@ function normalizeState(raw) {
             /* Équipe de chaque côté ; en formule « fixes + tirage », un seul côté peut être une paire fixe */
             if (tok.has(m.ta)) x.ta = m.ta;
             if (tok.has(m.tb) && m.tb !== m.ta) x.tb = m.tb;
-            return x;
+            return withSets(x, m);
           })
           .filter(m => m.a.length && m.a.length === m.b.length)
       };
@@ -1371,19 +1394,21 @@ function computeTeamStandings(st) {
     active: t.p.length === 2 && t.p.every(id => act.has(id)),
     J: 0, V: 0, D: 0, N: 0, Pts: 0, PM: 0, PE: 0, Rep: 0, diff: 0, rank: 0, opp: []
   }));
-  const add = (tid, f, a, oid) => {
+  /* res : 1 victoire, -1 défaite, 0 nul (en sets, le vainqueur n'a pas forcément marqué le plus de points) */
+  const add = (tid, f, a, res, oid) => {
     const x = rows.get(tid);
     if (!x) return;
     x.J++; x.PM += f; x.PE += a;
     if (!x.opp.includes(oid)) x.opp.push(oid);
-    if (f > a) { x.V++; x.Pts += S.winPts; }
-    else if (f < a) { x.D++; x.Pts += S.lossPts; }
+    if (res > 0) { x.V++; x.Pts += S.winPts; }
+    else if (res < 0) { x.D++; x.Pts += S.lossPts; }
     else { x.N++; x.Pts += S.drawPts; }
   };
   st.rounds.forEach(r => {
     (r.rt || []).forEach(t => { const x = rows.get(t); if (x) x.Rep++; });
     r.matches.forEach(m => {
-      if (m.ta && m.tb && scoreState(m, S) === "done") { add(m.ta, m.sa, m.sb, m.tb); add(m.tb, m.sb, m.sa, m.ta); }
+      const ms = m.ta && m.tb ? matchScore(m, S) : null;
+      if (ms && ms.state === "done") { const r = ms.win === "a" ? 1 : ms.win === "b" ? -1 : 0; add(m.ta, ms.pa, ms.pb, r, m.tb); add(m.tb, ms.pb, ms.pa, -r, m.ta); }
     });
   });
   const list = Array.from(rows.values()).filter(x => x.active || x.J > 0);
@@ -1419,14 +1444,74 @@ function scoreProblem(a, b, rules) {
   return l === w - 1 ? `${sc} : il faut 2 points d’écart, le set continue.` : `${sc} impossible : au-delà de ${T}, le set se termine avec 2 points d’écart (${w}–${w - 2}).`;
 }
 
-/* rules : réglages du tournoi ({ allowDraw, scoreFormat }) ou, comme avant, un simple booléen allowDraw */
-function scoreState(m, rules) {
+/* 2 sets gagnants. Un match se joue en un set (sa, sb) ou en 2 sets gagnants (sets : trois paires [a, b]).
+   Un match déjà commencé garde son format ; un match sans score suit le réglage setsToWin */
+const SET_NAMES = ["1er set", "2e set", "3e set"];
+function setsEntered(m) {
+  return Array.isArray(m.sets) && m.sets.some(s => Array.isArray(s) && (s[0] != null || s[1] != null));
+}
+function hasScore(m) {
+  return m.sa != null || m.sb != null || setsEntered(m);
+}
+function isSetsMatch(m, rules) {
+  if (setsEntered(m)) return true;
+  if (m.sa != null || m.sb != null) return false;
+  return !!rules && typeof rules === "object" && rules.setsToWin === 2;
+}
+/* Lecture complète d'un score : state (empty, partial, tie, bad, done), problem (la raison d'un score impossible),
+   win ("a", "b" ou null), pa et pb (points marqués, tous sets confondus).
+   En sets, en plus : list (les trois sets), setWin (vainqueur de chaque set valable), wa et wb (sets gagnés).
+   Pas de nul en sets : à un set partout, le 3e set décide. */
+function matchScore(m, rules) {
   const R = rules && typeof rules === "object" ? rules : { allowDraw: !!rules, scoreFormat: 0 };
-  const a = m.sa, b = m.sb;
-  if (a == null && b == null) return "empty";
-  if (a == null || b == null) return "partial";
-  if (a === b && !R.allowDraw) return "tie";
-  return scoreProblem(a, b, R) ? "bad" : "done";
+  if (!isSetsMatch(m, R)) {
+    const a = m.sa, b = m.sb, r = { sets: false, state: "done", problem: "", win: null, pa: a || 0, pb: b || 0 };
+    if (a == null && b == null) r.state = "empty";
+    else if (a == null || b == null) r.state = "partial";
+    else {
+      r.problem = scoreProblem(a, b, R);
+      r.state = a === b && !R.allowDraw ? "tie" : r.problem ? "bad" : "done";
+      if (r.state === "done" && a !== b) r.win = a > b ? "a" : "b";
+    }
+    return r;
+  }
+  const list = [0, 1, 2].map(i => {
+    const s = Array.isArray(m.sets) && Array.isArray(m.sets[i]) ? m.sets[i] : [];
+    return [s[0] == null ? null : s[0], s[1] == null ? null : s[1]];
+  });
+  const r = { sets: true, state: "partial", problem: "", win: null, pa: 0, pb: 0, list, setWin: [null, null, null], wa: 0, wb: 0 };
+  if (!list.some(s => s[0] != null || s[1] != null)) { r.state = "empty"; return r; }
+  const SR = { allowDraw: false, scoreFormat: R.scoreFormat };
+  let open = false;  /* un set manque ou est faux : les suivants ne comptent pas */
+  list.forEach(([a, b], i) => {
+    if (r.wa === 2 || r.wb === 2) {
+      if ((a != null || b != null) && !r.problem) r.problem = `Le match est déjà gagné ${Math.max(r.wa, r.wb)}–${Math.min(r.wa, r.wb)} : effacez le ${SET_NAMES[i]}.`;
+      return;
+    }
+    if (a == null || b == null) { open = true; return; }
+    const p = scoreProblem(a, b, SR);
+    if (p) { if (!r.problem) r.problem = SET_NAMES[i] + ", " + p[0].toLowerCase() + p.slice(1); open = true; return; }
+    if (open) return;
+    r.pa += a; r.pb += b;
+    if (a > b) { r.wa++; r.setWin[i] = "a"; } else { r.wb++; r.setWin[i] = "b"; }
+  });
+  if (r.problem) r.state = "bad";
+  else if (r.wa === 2 || r.wb === 2) { r.state = "done"; r.win = r.wa === 2 ? "a" : "b"; }
+  return r;
+}
+
+/* rules : réglages du tournoi ({ allowDraw, scoreFormat, setsToWin }) ou, comme avant, un simple booléen allowDraw */
+function scoreState(m, rules) {
+  return matchScore(m, rules).state;
+}
+
+/* Le score vu du côté k : « 21–17 » ; en sets, « 2–1 (21–17, 18–21, 21–19) » une fois le match joué, sinon les sets saisis */
+function scoreText(m, k, rules) {
+  const r = matchScore(m, rules), rev = k === "b";
+  const two = (x, y) => rev ? (y == null ? "–" : y) + "–" + (x == null ? "–" : x) : (x == null ? "–" : x) + "–" + (y == null ? "–" : y);
+  if (!r.sets) return two(m.sa, m.sb);
+  const sets = r.list.filter(s => s[0] != null || s[1] != null).map(s => two(s[0], s[1])).join(", ");
+  return r.state === "done" ? two(r.wa, r.wb) + " (" + sets + ")" : sets;
 }
 
 function rankCmp(x, y) {
@@ -1437,18 +1522,20 @@ function computeStandings(st) {
   const S = st.settings;
   const rows = new Map();
   st.players.forEach(p => rows.set(p.id, { id: p.id, name: p.name, sex: p.sex, active: p.active, J: 0, V: 0, D: 0, N: 0, Pts: 0, PM: 0, PE: 0, Rep: 0, diff: 0, rank: 0, srank: 0 }));
-  const add = (team, f, a) => team.forEach(id => {
+  /* res : 1 victoire, -1 défaite, 0 nul */
+  const add = (team, f, a, res) => team.forEach(id => {
     const x = rows.get(id);
     if (!x) return;
     x.J++; x.PM += f; x.PE += a;
-    if (f > a) { x.V++; x.Pts += S.winPts; }
-    else if (f < a) { x.D++; x.Pts += S.lossPts; }
+    if (res > 0) { x.V++; x.Pts += S.winPts; }
+    else if (res < 0) { x.D++; x.Pts += S.lossPts; }
     else { x.N++; x.Pts += S.drawPts; }
   });
   st.rounds.forEach(r => {
     r.rest.forEach(id => { const x = rows.get(id); if (x) x.Rep++; });
     r.matches.forEach(m => {
-      if (scoreState(m, S) === "done") { add(m.a, m.sa, m.sb); add(m.b, m.sb, m.sa); }
+      const ms = matchScore(m, S);
+      if (ms.state === "done") { const r = ms.win === "a" ? 1 : ms.win === "b" ? -1 : 0; add(m.a, ms.pa, ms.pb, r); add(m.b, ms.pb, ms.pa, -r); }
     });
   });
   const list = Array.from(rows.values()).filter(x => x.active || x.J > 0);
@@ -1495,9 +1582,9 @@ function buildFinals(st) {
 
 /* rules (facultatif) : un score de finale impossible ne désigne pas de vainqueur */
 function finalWinner(f, rules) {
-  if (!f || f.sa == null || f.sb == null || f.sa === f.sb) return null;
-  if (rules && scoreProblem(f.sa, f.sb, { allowDraw: false, scoreFormat: rules.scoreFormat })) return null;
-  return f.sa > f.sb ? "a" : "b";
+  if (!f) return null;
+  const r = matchScore(f, { allowDraw: false, scoreFormat: rules ? rules.scoreFormat : 0, setsToWin: rules ? rules.setsToWin : 1 });
+  return r.state === "done" ? r.win : null;
 }
 /* Grande finale (format « grande ») : après la finale hommes et la finale femmes, leurs vainqueurs se retrouvent.
    mixte = mixte équilibré : meilleur homme + 2e femme contre 2e homme + meilleure femme (d'après les têtes de série des finales)
@@ -1667,19 +1754,25 @@ function roundStats(r) {
     if (s === "done") done++;
     else { missing.push(i); if (s === "bad" || s === "tie") bad.push(i); }
   });
-  return { done, total: r.matches.length, missing, bad, any: r.matches.some(m => m.sa != null || m.sb != null) };
+  return { done, total: r.matches.length, missing, bad, any: r.matches.some(hasScore) };
 }
-const finalRules = () => ({ allowDraw: false, scoreFormat: state.settings.scoreFormat });
+const finalRules = () => ({ allowDraw: false, scoreFormat: state.settings.scoreFormat, setsToWin: state.settings.setsToWin });
 /* Première manche qui a un score manquant ou faux (-1 si aucune) */
 function firstIncompleteRound() {
   return state.rounds.findIndex(r => { const s = roundStats(r); return s.done < s.total; });
 }
 function problemText(m, rules) {
-  if (m.sa == null || m.sb == null) return "";
-  return scoreProblem(m.sa, m.sb, rules);
+  return matchScore(m, rules).problem;
 }
 function formatHint(T) {
   return T ? `Set de ${T} points, 2 points d’écart, ${SCORE_CAP[T]} au maximum. Un score impossible bloque la manche.` : "Tout score est accepté s’il y a un vainqueur, par exemple pour des matchs au temps.";
+}
+function setsHint(n) {
+  return n === 2 ? "Le 3e set ne se joue qu’à un set partout. Pas de match nul." : "Un seul set par match.";
+}
+/* Le 3e set s'affiche à un set partout, ou s'il a déjà un chiffre (ou le curseur) */
+function showThirdSet(ms, focused) {
+  return focused || (ms.wa === 1 && ms.wb === 1) || ms.list[2].some(x => x != null);
 }
 function currentRoundIndex() {
   const n = state.rounds.length;
@@ -2046,10 +2139,10 @@ function viewTeams() {
 /* ----- Matchs ----- */
 function courtCard(ref, m, o) {
   const rules = o.final ? finalRules() : state.settings;
-  const s = scoreState(m, rules), prob = problemText(m, rules);
+  const ms = matchScore(m, rules), s = ms.state, prob = ms.problem;
   const lockedInput = readOnly || o.locked;
   const single = m.a.length === 1;
-  const win = s === "done" && m.sa !== m.sb ? (m.sa > m.sb ? "a" : "b") : null;
+  const win = ms.win;
   /* Chaque joueur dans son carré de service ; l'étiquette (équipe, tête de série) sur la ligne médiane */
   const side = k => {
     const ids = m[k];
@@ -2065,9 +2158,17 @@ function courtCard(ref, m, o) {
     const val = k === "a" ? m.sa : m.sb;
     return `<input class="score${win === k ? " is-win" : ""}" type="text" id="sc-${ref}-${k}" data-ref="${ref}" data-side="${k}" value="${val == null ? "" : val}" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" enterkeyhint="${k === "a" ? "next" : "done"}" placeholder="–" aria-label="Score de ${esc(m[k].map(pname).join(" et "))}"${lockedInput ? " readonly" : ""}>`;
   };
+  /* 2 sets gagnants : une ligne par set, le 3e seulement à un set partout */
+  const setInput = (i, k) => {
+    const val = ms.list[i][k === "a" ? 0 : 1];
+    return `<input class="score score-set${ms.setWin[i] === k ? " is-win" : ""}" type="text" id="sc-${ref}-${i}-${k}" data-ref="${ref}" data-side="${k}" data-si="${i}" value="${val == null ? "" : val}" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" enterkeyhint="${k === "b" && i > 0 ? "done" : "next"}" placeholder="–" aria-label="${SET_NAMES[i]}, score de ${esc(m[k].map(pname).join(" et "))}"${lockedInput ? " readonly" : ""}>`;
+  };
+  const board = ms.sets
+    ? `<div class="scoreboard is-sets">${[0, 1, 2].map(i => `<div class="sb-row" id="sr-${ref}-${i}"${i === 2 && !showThirdSet(ms) ? " hidden" : ""}>${setInput(i, "a")}<span class="sep" aria-hidden="true">–</span>${setInput(i, "b")}</div>`).join("")}</div>`
+    : `<div class="scoreboard">${input("a")}<span class="sep" aria-hidden="true">–</span>${input("b")}</div>`;
   return `<article class="match" id="card-${ref}" data-s="${s}">
     <header class="match-head"><span class="court-no">${esc(o.title)}</span><span class="fmt">${single ? "Simple" : "Double"}</span><span class="status" data-s="${s}">${STATUS[s]}</span></header>
-    <div class="court${single ? " is-single" : ""}${o.locked ? " is-locked" : ""}">${COURT_SVG}${side("a")}${side("b")}<div class="scoreboard">${input("a")}<span class="sep" aria-hidden="true">–</span>${input("b")}</div></div>
+    <div class="court${single ? " is-single" : ""}${o.locked ? " is-locked" : ""}">${COURT_SVG}${side("a")}${side("b")}${board}</div>
     <p class="match-msg"${prob ? "" : " hidden"}>${esc(prob)}</p>
   </article>`;
 }
@@ -2075,8 +2176,7 @@ function patchCard(ref) {
   const card = document.getElementById("card-" + ref), m = matchByRef(ref);
   if (!card || !m) return;
   const rules = ref[0] === "f" ? finalRules() : state.settings;
-  const s = scoreState(m, rules), prob = problemText(m, rules);
-  const win = s === "done" && m.sa !== m.sb ? (m.sa > m.sb ? "a" : "b") : null;
+  const ms = matchScore(m, rules), s = ms.state, prob = ms.problem, win = ms.win;
   card.dataset.s = s;
   const st = card.querySelector(".status");
   st.dataset.s = s;
@@ -2090,7 +2190,10 @@ function patchCard(ref) {
     tag.setAttribute("aria-hidden", win === k ? "false" : "true");
     const sc = document.getElementById("sc-" + ref + "-" + k);
     if (sc) sc.classList.toggle("is-win", win === k);
+    if (ms.sets) [0, 1, 2].forEach(i => { const x = document.getElementById(`sc-${ref}-${i}-${k}`); if (x) x.classList.toggle("is-win", ms.setWin[i] === k); });
   });
+  const row3 = document.getElementById("sr-" + ref + "-2");
+  if (row3 && ms.sets) row3.hidden = !showThirdSet(ms, row3.contains(document.activeElement));
   const msg = card.querySelector(".match-msg");
   msg.textContent = prob;
   msg.hidden = !prob;
@@ -2106,9 +2209,12 @@ function footerHint(st) {
 /* Lignes de scores d'une manche (feuille de scores, récapitulatif avant validation) */
 function scoreLines(r, rules) {
   return `<ol class="slines">${r.matches.map(m => {
-    const s = scoreState(m, rules), w = s === "done" && m.sa !== m.sb ? (m.sa > m.sb ? "a" : "b") : null;
+    const ms = matchScore(m, rules), s = ms.state, w = ms.win;
     const who = k => `<span class="sl-${k}${w === k ? " sl-win" : ""}">${esc(team(m[k]))}${m["t" + k] ? `<span class="sl-tag">${esc(teamLabel(m["t" + k]))}</span>` : ""}</span>`;
-    const sc = s === "empty" ? "à jouer" : (m.sa == null ? "–" : m.sa) + "–" + (m.sb == null ? "–" : m.sb);
+    /* En sets : les sets gagnés en grand, le détail des sets dessous */
+    const sc = s === "empty" ? "à jouer"
+      : ms.sets ? (s === "done" ? `${ms.wa}–${ms.wb}` : "") + `<span class="sl-sets${s === "done" ? "" : " sl-sets-only"}">${esc(ms.list.filter(x => x[0] != null || x[1] != null).map(x => (x[0] == null ? "–" : x[0]) + "–" + (x[1] == null ? "–" : x[1])).join(" · "))}</span>`
+      : (m.sa == null ? "–" : m.sa) + "–" + (m.sb == null ? "–" : m.sb);
     const warn = s !== "done" && s !== "empty";
     const cl = typeof m.court === "number" ? "T" + m.court : m.court;
     return `<li class="sline"><span class="sl-court"${typeof m.court === "number" ? ` title="Terrain ${m.court}"` : ""}>${esc(cl)}</span>${who("a")}<span class="sl-score${warn ? " warn" : ""}${s === "empty" ? " todo" : ""}">${sc}${warn ? '<span class="sl-note">à vérifier</span>' : ""}</span>${who("b")}</li>`;
@@ -2164,7 +2270,8 @@ function viewMatches() {
   const locked = (!isLast || !!state.finals) && ui.unlock !== ri;
   const rt = r.rt || [];
   const restNote = rt.length ? " · " + pl(rt.length, "équipe au repos", "équipes au repos") : r.rest.length ? " · " + r.rest.length + " au repos" : "";
-  const fmtNote = state.settings.scoreFormat ? ` · en ${state.settings.scoreFormat} points` : " · score libre";
+  const two = r.matches.some(m => isSetsMatch(m, state.settings));
+  const fmtNote = (two ? " · 2 sets gagnants" : "") + (state.settings.scoreFormat ? (two ? ` de ${state.settings.scoreFormat} points` : ` · en ${state.settings.scoreFormat} points`) : " · score libre");
   h += `<section class="round-head"><div><p class="label">${label}</p><h1 class="h-display">Manche ${r.n}</h1><p class="lead">${pl(r.matches.length, "match", "matchs")}${restNote}${fmtNote}</p></div>
     <button type="button" class="btn btn-small" data-act="copy-round" data-i="${ri}">${ICON.copy}<span>Copier</span></button></section>`;
   if (!readOnly && (!isLast || state.finals)) {
@@ -2232,10 +2339,9 @@ function rankHint(extra) {
 }
 /* Détail d'une ligne du classement : bilan puis chaque manche avec son score */
 function histLine(n, m, k, partner, oppLabel) {
-  const o = k === "a" ? "b" : "a", s = scoreState(m, state.settings);
-  const mine = m["s" + k], theirs = m["s" + o];
-  const sc = s === "done" ? `${mine}–${theirs}` : s === "empty" ? "à jouer" : "score à vérifier";
-  const res = s === "done" ? (mine > theirs ? "V" : mine < theirs ? "D" : "N") : "";
+  const o = k === "a" ? "b" : "a", ms = matchScore(m, state.settings), s = ms.state;
+  const sc = s === "done" ? scoreText(m, k, state.settings) : s === "empty" ? "à jouer" : ms.sets && s === "partial" ? "en cours" : "score à vérifier";
+  const res = s === "done" ? (ms.win === k ? "V" : ms.win ? "D" : "N") : "";
   return { n, text: `${partner && partner.length ? "avec " + team(partner) + ", " : ""}contre ${oppLabel || team(m[o])} · ${sc}`, res };
 }
 function playerMatchLines(pid) {
@@ -2395,8 +2501,7 @@ function championInner(sx) {
     : sx === "Z" ? (two ? "Vainqueurs de la grande finale" : "Vainqueur de la grande finale")
     : sx === "G" ? (two ? "Vainqueurs de la finale" : "Vainqueur de la finale")
     : sx === "H" ? (two ? "Vainqueurs de la finale hommes" : "Vainqueur de la finale hommes") : (two ? "Gagnantes de la finale femmes" : "Gagnante de la finale femmes");
-  const sw = w === "a" ? f.sa : f.sb, sl = w === "a" ? f.sb : f.sa;
-  return `<div class="champ">${ICON.trophy}<div><p class="label">${label}</p><p class="champ-names">${esc(team(winIds))}</p><p class="hint">Finale gagnée ${sw}–${sl} contre ${esc(team(loseIds))}</p></div></div>`;
+  return `<div class="champ">${ICON.trophy}<div><p class="label">${label}</p><p class="champ-names">${esc(team(winIds))}</p><p class="hint">Finale gagnée ${esc(scoreText(f, w, finalRules()))} contre ${esc(team(loseIds))}</p></div></div>`;
 }
 /* Ce qui bloque la création des finales ("" si rien) */
 function finalsBlocked() {
@@ -2437,7 +2542,7 @@ function grandInner() {
     const tags = Z.kind === "mixte" ? { a: "1er H + 2e F", b: "2e H + 1re F" }
       : Z.kind === "tirage" ? { a: "Tirage", b: "Tirage" }
       : { a: two ? "Vainqueurs H" : "Vainqueur H", b: two ? "Gagnantes F" : "Gagnante F" };
-    const stale = grandStale(F, rules), scored = Z.sa != null || Z.sb != null;
+    const stale = grandStale(F, rules), scored = hasScore(Z);
     return courtCard("fZ", Z, { title: FINAL_TITLE.Z + " · " + GRAND_LABEL[Z.kind], tags, final: true }) +
       (stale ? '<p class="match-msg">Le résultat d’une finale a changé : cette grande finale ne réunit plus les vainqueurs. Changez de formule pour la refaire.</p>' : "") +
       `<div id="champ-Z">${championInner("Z")}</div>` +
@@ -2530,8 +2635,10 @@ function renderSettings() {
   sheetPanel.innerHTML = `
     <header class="sheet-head"><h2 class="h-section" id="sheet-title">Réglages</h2><button type="button" class="icon-btn" data-act="close-sheet" aria-label="Fermer">${ICON.close}</button></header>
     <section class="set-group"><h3 class="label">Scores</h3>
-      <div class="set-row set-row-wrap"><label id="st-fmt-label">Points pour gagner un match<span class="hint">${esc(formatHint(S.scoreFormat))}</span></label>
+      <div class="set-row set-row-wrap"><label id="st-fmt-label">Points pour gagner un set<span class="hint">${esc(formatHint(S.scoreFormat))}</span></label>
         <div class="seg" role="radiogroup" aria-labelledby="st-fmt-label">${SCORE_FORMATS.map(v => `<button type="button" role="radio" data-act="fmt" data-v="${v}" aria-checked="${S.scoreFormat === v}"${ro}>${v || "Libre"}</button>`).join("")}</div></div>
+      <div class="set-row set-row-wrap"><label id="st-sets-label">Sets par match<span class="hint">${esc(setsHint(S.setsToWin))}</span></label>
+        <div class="seg" role="radiogroup" aria-labelledby="st-sets-label">${[[1, "Un set"], [2, "2 sets gagnants"]].map(([v, l]) => `<button type="button" role="radio" data-act="sets" data-v="${v}" aria-checked="${S.setsToWin === v}"${ro}>${l}</button>`).join("")}</div></div>
     </section>
     <section class="set-group"><h3 class="label">Points au classement</h3>
       <div class="set-row"><label for="st-winPts">Victoire</label>${num("winPts", S.winPts)}</div>
@@ -2716,7 +2823,7 @@ function syncRoundTeams() {
   /* En « fixes + tirage », le remplaçant joue peut-être déjà dans la manche : on propose plutôt de refaire le tirage */
   if (!lr || state.finals || hybrid()) return;
   lr.matches.forEach(m => {
-    if (!m.ta || m.sa != null || m.sb != null) return;
+    if (!m.ta || hasScore(m)) return;
     const A = teamById(m.ta), B = teamById(m.tb);
     if (A && A.p.length === 2) m.a = A.p.slice();
     if (B && B.p.length === 2) m.b = B.p.slice();
@@ -3058,10 +3165,17 @@ function resetExample() {
   window.scrollTo(0, 0);
   undoable("Exemple effacé : ajoutez vos joueurs.", snap);
 }
-function setScore(ref, side, val) {
+/* si : numéro du set (0 à 2) en 2 sets gagnants, null pour un match en un set */
+function setScore(ref, side, val, si) {
   const m = matchByRef(ref);
   if (!m) return;
-  if (side === "a") m.sa = val; else m.sb = val;
+  if (si == null) { if (side === "a") m.sa = val; else m.sb = val; }
+  else {
+    if (!Array.isArray(m.sets)) m.sets = [[null, null], [null, null], [null, null]];
+    m.sets[si][side === "a" ? 0 : 1] = val;
+    m.sa = m.sb = null;
+    if (!setsEntered(m)) delete m.sets;
+  }
   touch();
   patchCard(ref);
   if (ref[0] === "r") patchRoundFooter(+/^r(\d+)/.exec(ref)[1]);
@@ -3072,7 +3186,7 @@ function setScore(ref, side, val) {
     const g = document.getElementById("grand-slot");
     if (g && (ref === "fH" || ref === "fF") && (!state.finals.Z || grandStale(state.finals, finalRules()))) g.innerHTML = grandInner();
     const rb = ref === "fZ" && document.querySelector('[data-act="grand-reset"]');
-    if (rb) rb.textContent = m.sa != null || m.sb != null ? "Effacer la grande finale" : "Changer de formule";
+    if (rb) rb.textContent = hasScore(m) ? "Effacer la grande finale" : "Changer de formule";
   }
   renderChrome();
 }
@@ -3088,7 +3202,7 @@ function setSetting(k, v) {
     if (!Number.isFinite(n)) { renderSettings(); return; }
     S[k] = n;
   }
-  const before = state.settings.scoreFormat;
+  const before = state.settings.scoreFormat, beforeSets = state.settings.setsToWin;
   state.settings = normSettings(S);
   touch();
   render();
@@ -3097,6 +3211,13 @@ function setSetting(k, v) {
     state.rounds.forEach(r => { n += roundStats(r).bad.length; });
     toast(n ? pl(n, "score déjà saisi ne respecte", "scores déjà saisis ne respectent") + " pas ce format : " + (n > 1 ? "ils sont signalés" : "il est signalé") + " « À vérifier »."
       : state.settings.scoreFormat ? `Matchs en ${state.settings.scoreFormat} points : les scores impossibles seront signalés.` : "Scores libres : seul un vainqueur est exigé.");
+  }
+  if (k === "setsToWin" && state.settings.setsToWin !== beforeSets) {
+    /* Les matchs déjà commencés gardent leur format */
+    const all = [].concat.apply([], state.rounds.map(r => r.matches));
+    if (state.finals) FINAL_KEYS.forEach(x => { if (state.finals[x]) all.push(state.finals[x]); });
+    const kept = all.filter(m => hasScore(m) && isSetsMatch(m, state.settings) !== (state.settings.setsToWin === 2)).length;
+    toast((state.settings.setsToWin === 2 ? "Matchs en 2 sets gagnants." : "Matchs en un set.") + (kept ? " " + (kept > 1 ? kept + " matchs déjà commencés gardent leur format : effacez leur score pour le changer." : "Un match déjà commencé garde son format : effacez son score pour le changer.") : ""));
   }
 }
 function switchTab(tab) {
@@ -3116,8 +3237,9 @@ function roundText(ri) {
   const lines = ["Manche " + r.n];
   const side = (ids, tid) => (tid ? `${teamLabel(tid)} (${team(ids)})` : team(ids));
   r.matches.forEach(m => {
-    const sc = m.sa != null && m.sb != null ? ` ${m.sa}–${m.sb} ` : " contre ";
-    const check = m.sa != null && m.sb != null && scoreState(m, state.settings) !== "done" ? " (score à vérifier)" : "";
+    const s = scoreState(m, state.settings), shown = s === "done" || s === "bad" || s === "tie";
+    const sc = shown ? ` ${scoreText(m, "a", state.settings)} ` : " contre ";
+    const check = shown && s !== "done" ? " (score à vérifier)" : "";
     lines.push(`Terrain ${m.court} : ${side(m.a, m.ta)}${sc}${side(m.b, m.tb)}${m.a.length === 1 ? " (simple)" : ""}${check}`);
   });
   if (r.rt && r.rt.length) lines.push("Au repos : " + r.rt.map(t => `${teamLabel(t)} (${teamNames(t)})`).join(", "));
@@ -3150,8 +3272,8 @@ function resultsText() {
     const title = FINAL_TITLE[sx], w = finalWinner(f, finalRules());
     const nm = k => (sx === "T" ? `${team(f[k])} (${teamLabel(k === "a" ? f.ta : f.tb)})` : team(f[k]));
     if (!w) { lines.push(`${title} : ${nm("a")} contre ${nm("b")} (à jouer)`); return; }
-    const l = w === "a" ? "b" : "a", sw = w === "a" ? f.sa : f.sb, sl = w === "a" ? f.sb : f.sa;
-    lines.push(`${title} : ${nm(w)} ${f[w].length > 1 ? "battent" : "bat"} ${nm(l)} ${sw}–${sl}`);
+    const l = w === "a" ? "b" : "a";
+    lines.push(`${title} : ${nm(w)} ${f[w].length > 1 ? "battent" : "bat"} ${nm(l)} ${scoreText(f, w, finalRules())}`);
   });
   return lines.join("\n");
 }
@@ -3187,6 +3309,7 @@ document.addEventListener("click", e => {
     case "unlock": unlockRound(+t.dataset.i); break;
     case "relock": relockRound(); break;
     case "fmt": setSetting("scoreFormat", Number(t.dataset.v)); break;
+    case "sets": setSetting("setsToWin", Number(t.dataset.v)); break;
     case "final-fmt": setSetting("finalFormat", t.dataset.v); break;
     case "rank-round": ui.rankK = +t.dataset.k; ui.open = null; render(); break;
     case "redraw": redraw(); break;
@@ -3267,20 +3390,15 @@ main.addEventListener("input", e => {
   if (!t.matches("input.score") || readOnly || t.readOnly) return;
   const clean = t.value.replace(/\D/g, "").slice(0, 2);
   if (clean !== t.value) t.value = clean;
-  setScore(t.dataset.ref, t.dataset.side, clean === "" ? null : parseInt(clean, 10));
+  setScore(t.dataset.ref, t.dataset.side, clean === "" ? null : parseInt(clean, 10), t.dataset.si == null ? null : +t.dataset.si);
 });
 main.addEventListener("keydown", e => {
   const t = e.target;
   if (e.key === "Enter" && t.matches("input.score")) {
     e.preventDefault();
-    let next = null;
-    if (t.dataset.side === "a") next = document.getElementById("sc-" + t.dataset.ref + "-b");
-    else {
-      const all = Array.from(main.querySelectorAll('input.score[data-side="a"]'));
-      const card = t.closest(".match");
-      const idx = all.findIndex(x => x.closest(".match") === card);
-      next = all[idx + 1] || null;
-    }
+    /* Case suivante : l'autre côté, le set suivant (s'il s'affiche), puis le match suivant */
+    const all = Array.from(main.querySelectorAll("input.score")).filter(x => !x.closest("[hidden]"));
+    const next = all[all.indexOf(t) + 1] || null;
     if (next) next.focus(); else t.blur();
   } else if (e.key === "Enter" && t.matches(".pname-input")) {
     e.preventDefault();
