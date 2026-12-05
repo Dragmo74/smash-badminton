@@ -3865,5 +3865,81 @@ else boot((hot && hot.data) || {});
   });
 })();
 </script>
+<script>
+/* Mise à jour forcée : l'appli regarde seule si une nouvelle version est en ligne (au démarrage, au retour dans l'appli,
+   au retour du réseau et toutes les 5 minutes) et se recharge dès qu'on ne s'en sert pas : écran quitté, ou 4 secondes
+   sans toucher l'écran, sans saisie en cours ni fenêtre ouverte. Le tournoi ne bouge pas : il est enregistré sur l'appareil
+   à chaque modification. La version est l'empreinte des scripts et des styles de la page : rien à numéroter à la main.
+   Sans effet sur claude.ai (ce bloc n'y est pas publié) et en file://. */
+(function () {
+  "use strict";
+  if (!/^https?:$/.test(location.protocol) || !window.fetch || !window.DOMParser) return;
+  var EVERY = 5 * 60 * 1000, IDLE = 4000, TRIES_KEY = "smash-maj-essais";
+  function fingerprint(doc) {
+    var parts = [].map.call(doc.querySelectorAll("script:not([src]), body style"), function (e) { return e.textContent; });
+    var s = parts.join("\u0000"), h = 2166136261;
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return (h >>> 0).toString(36) + "-" + s.length;
+  }
+  var running = fingerprint(document);
+  window.smashVersion = running;
+  var target = null, checking = false, lastTouch = Date.now(), idleTimer = null;
+
+  function busy() {
+    var a = document.activeElement;
+    if (a && a.matches && a.matches("input, textarea, select") && a.type !== "checkbox" && a.type !== "radio") return true;
+    var sheet = document.getElementById("sheet");
+    return !!(sheet && !sheet.hidden);
+  }
+  function reload() {
+    /* Garde-fou : jamais plus de 2 rechargements de suite pour la même version (réseau capricieux, cache en retard) */
+    var tries = {};
+    try { tries = JSON.parse(sessionStorage.getItem(TRIES_KEY) || "{}") || {}; } catch (e) { tries = {}; }
+    var n = tries[target] || 0;
+    if (n >= 2) return;
+    tries = {}; tries[target] = n + 1;
+    try { sessionStorage.setItem(TRIES_KEY, JSON.stringify(tries)); } catch (e) { /* rien */ }
+    location.reload();
+  }
+  function tryReload() {
+    clearTimeout(idleTimer);
+    if (!target) return;
+    if (document.hidden) { reload(); return; }
+    var wait = lastTouch + IDLE - Date.now();
+    if (wait > 0 || busy()) { idleTimer = setTimeout(tryReload, Math.max(wait, 1000)); return; }
+    var t = document.getElementById("toast");
+    if (t) { t.textContent = "Nouvelle version de l’appli : mise à jour…"; t.hidden = false; }
+    setTimeout(reload, 900);
+  }
+  function check() {
+    if (checking || target || navigator.onLine === false) return;
+    checking = true;
+    /* Passe par le service worker s'il y en a un : il va chercher la page sur le réseau et range la nouvelle version */
+    fetch(new URL("./", location.href).href, { cache: "no-store", credentials: "same-origin" })
+      .then(function (res) { return res.ok ? res.text() : null; })
+      .then(function (html) {
+        if (!html || html.indexOf("Fin de la source de l") < 0) return;
+        var v = fingerprint(new DOMParser().parseFromString(html, "text/html"));
+        if (v === running) { try { sessionStorage.removeItem(TRIES_KEY); } catch (e) { /* rien */ } return; }
+        target = v;
+        if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+          navigator.serviceWorker.getRegistration().then(function (r) { if (r) r.update().catch(function () { /* rien */ }); }).catch(function () { /* rien */ });
+        }
+        tryReload();
+      })
+      .catch(function () { /* hors ligne ou réseau lent : ce sera pour la prochaine fois */ })
+      .then(function () { checking = false; });
+  }
+  ["pointerdown", "keydown", "input"].forEach(function (ev) {
+    document.addEventListener(ev, function () { lastTouch = Date.now(); }, { capture: true, passive: true });
+  });
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { if (target) reload(); } else check();
+  });
+  window.addEventListener("online", check);
+  window.addEventListener("load", function () { setTimeout(check, 3000); });
+  setInterval(function () { if (!document.hidden) check(); }, EVERY);
+})();
+</script>
 </body>
 </html>

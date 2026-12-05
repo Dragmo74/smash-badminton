@@ -407,6 +407,11 @@ if (fs.existsSync(path.join(dir, "manifest.webmanifest"))) {
   shell.forEach(u => ok(u === "./" || fs.existsSync(path.join(dir, u)), "fichier à garder hors ligne absent : " + u));
   man.icons.forEach(i => ok(shell.includes(i.src), "icône non gardée hors ligne : " + i.src));
   console.log(`Appli autonome : manifeste « ${man.name} », ${man.icons.length} icônes, ${shell.length} fichiers gardés hors ligne.`);
+  // Mise à jour forcée : script de l'enveloppe, qui reconnaît la page par le marqueur de fin et compare l'empreinte des scripts et styles
+  const after = html.slice(e), maj = (after.match(/<script>\s*\/\* Mise à jour forcée[\s\S]*?<\/script>/) || [""])[0];
+  ok(maj && maj.includes('querySelectorAll("script:not([src]), body style")') && maj.includes('"Fin de la source de l"'), "l'enveloppe contient la mise à jour forcée");
+  if (maj) new vm.Script(maj.replace(/^<script>|<\/script>$/g, ""), { filename: "mise-a-jour" });
+  ok(!/smash-maj|smashVersion/.test(src), "la mise à jour forcée reste hors de la source de l'artefact");
   ok(/pathname\.includes\("\/api\/"\)\) return;/.test(sw), "le service worker laisse passer le service de synchro");
   new vm.Script(fs.readFileSync(path.join(dir, "sync.js"), "utf8"), { filename: "sync.js" });
   ok(html.indexOf('<script src="sync.js"></script>') < html.indexOf("<script>\n(function"), "sync.js se charge avant le script de l'appli");
