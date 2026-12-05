@@ -565,11 +565,12 @@ tr.q .rk span { background: var(--shuttle); color: var(--shuttle-ink); }
   .rank th, .rank td { padding-left: 5px; padding-right: 5px; }
   .rank th:first-child, .rank td:first-child { padding-left: 10px; }
   .rank th:last-child, .rank td:last-child { padding-right: 12px; }
+  .rank td.sets { font-size: 13px; }
 }
 .sexdot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; vertical-align: 1px; }
 .sexdot-H { background: var(--men); }
 .sexdot-F { background: var(--women); }
-.srank { margin-left: 6px; padding: 1px 5px; border-radius: 4px; font-size: 11px; font-weight: 700; }
+.srank { margin-left: 2px; padding: 1px 5px; border-radius: 4px; font-size: 11px; font-weight: 700; }
 .srank-H { color: var(--men); background: color-mix(in srgb, var(--men) 12%, transparent); }
 .srank-F { color: var(--women); background: color-mix(in srgb, var(--women) 12%, transparent); }
 .srank-T { color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); white-space: nowrap; }
@@ -591,6 +592,7 @@ tr.r-row[aria-expanded="true"] td { background: var(--surface-2); border-bottom-
 .mv-eq { color: var(--muted); font-weight: 400; }
 .mv-new { color: var(--link); font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
 .rank td.ga-pos { color: var(--ok); }
+.rank td.sets { color: var(--muted); font-size: 14px; }
 .rank td.ga-neg { color: var(--danger); }
 .rank td.ga { font-weight: 700; }
 .mh { list-style: none; margin: 8px 0 2px; padding: 0; display: grid; gap: 3px; }
@@ -1411,13 +1413,13 @@ function computeTeamStandings(st) {
   st.teams.forEach(t => rows.set(t.id, {
     id: t.id, p: t.p.slice(), name: t.p.length ? t.p.map(nameOf).join(" & ") : "?",
     active: t.p.length === 2 && t.p.every(id => act.has(id)),
-    J: 0, V: 0, D: 0, N: 0, Pts: 0, PM: 0, PE: 0, Rep: 0, diff: 0, rank: 0, opp: []
+    J: 0, V: 0, D: 0, N: 0, Pts: 0, PM: 0, PE: 0, SG: 0, SP: 0, Rep: 0, diff: 0, rank: 0, opp: []
   }));
   /* res : 1 victoire, -1 défaite, 0 nul (en sets, le vainqueur n'a pas forcément marqué le plus de points) */
-  const add = (tid, f, a, res, oid) => {
+  const add = (tid, f, a, res, oid, sg, sp) => {
     const x = rows.get(tid);
     if (!x) return;
-    x.J++; x.PM += f; x.PE += a;
+    x.J++; x.PM += f; x.PE += a; x.SG += sg; x.SP += sp;
     if (!x.opp.includes(oid)) x.opp.push(oid);
     if (res > 0) { x.V++; x.Pts += S.winPts; }
     else if (res < 0) { x.D++; x.Pts += S.lossPts; }
@@ -1427,7 +1429,7 @@ function computeTeamStandings(st) {
     (r.rt || []).forEach(t => { const x = rows.get(t); if (x) x.Rep++; });
     r.matches.forEach(m => {
       const ms = m.ta && m.tb ? matchScore(m, S) : null;
-      if (ms && ms.state === "done") { const r = ms.win === "a" ? 1 : ms.win === "b" ? -1 : 0; add(m.ta, ms.pa, ms.pb, r, m.tb); add(m.tb, ms.pb, ms.pa, -r, m.ta); }
+      if (ms && ms.state === "done") { const r = ms.win === "a" ? 1 : ms.win === "b" ? -1 : 0; const [sa, sb] = setsWon(ms); add(m.ta, ms.pa, ms.pb, r, m.tb, sa, sb); add(m.tb, ms.pb, ms.pa, -r, m.ta, sb, sa); }
     });
   });
   const list = Array.from(rows.values()).filter(x => x.active || x.J > 0);
@@ -1591,6 +1593,12 @@ function scoreText(m, k, rules) {
   return r.state === "done" ? two(r.wa, r.wb) + " (" + sets + ")" : sets;
 }
 
+/* Sets gagnés de chaque côté d'un match joué (un match en un set compte pour un set ; un nul, pour aucun).
+   Affichés au classement, sans compter dans le rang */
+function setsWon(ms) {
+  if (ms.sets) return [ms.wa, ms.wb];
+  return ms.win === "a" ? [1, 0] : ms.win === "b" ? [0, 1] : [0, 0];
+}
 function rankCmp(x, y) {
   return (y.Pts - x.Pts) || (y.diff - x.diff) || (y.PM - x.PM) || x.name.localeCompare(y.name, "fr", { sensitivity: "base" });
 }
@@ -1598,12 +1606,12 @@ function rankCmp(x, y) {
 function computeStandings(st) {
   const S = st.settings;
   const rows = new Map();
-  st.players.forEach(p => rows.set(p.id, { id: p.id, name: p.name, sex: p.sex, active: p.active, J: 0, V: 0, D: 0, N: 0, Pts: 0, PM: 0, PE: 0, Rep: 0, diff: 0, rank: 0, srank: 0 }));
+  st.players.forEach(p => rows.set(p.id, { id: p.id, name: p.name, sex: p.sex, active: p.active, J: 0, V: 0, D: 0, N: 0, Pts: 0, PM: 0, PE: 0, SG: 0, SP: 0, Rep: 0, diff: 0, rank: 0, srank: 0 }));
   /* res : 1 victoire, -1 défaite, 0 nul */
-  const add = (team, f, a, res) => team.forEach(id => {
+  const add = (team, f, a, res, sg, sp) => team.forEach(id => {
     const x = rows.get(id);
     if (!x) return;
-    x.J++; x.PM += f; x.PE += a;
+    x.J++; x.PM += f; x.PE += a; x.SG += sg; x.SP += sp;
     if (res > 0) { x.V++; x.Pts += S.winPts; }
     else if (res < 0) { x.D++; x.Pts += S.lossPts; }
     else { x.N++; x.Pts += S.drawPts; }
@@ -1612,7 +1620,7 @@ function computeStandings(st) {
     r.rest.forEach(id => { const x = rows.get(id); if (x) x.Rep++; });
     r.matches.forEach(m => {
       const ms = matchScore(m, S);
-      if (ms.state === "done") { const r = ms.win === "a" ? 1 : ms.win === "b" ? -1 : 0; add(m.a, ms.pa, ms.pb, r); add(m.b, ms.pb, ms.pa, -r); }
+      if (ms.state === "done") { const r = ms.win === "a" ? 1 : ms.win === "b" ? -1 : 0; const [sa, sb] = setsWon(ms); add(m.a, ms.pa, ms.pb, r, sa, sb); add(m.b, ms.pb, ms.pa, -r, sb, sa); }
     });
   });
   const list = Array.from(rows.values()).filter(x => x.active || x.J > 0);
@@ -2499,12 +2507,12 @@ function patchRoundFooter(ri) {
 /* GA = goal-average : points marqués moins points encaissés (2e critère de départage) */
 function statCells(x) {
   const ga = x.diff > 0 ? " ga-pos" : x.diff < 0 ? " ga-neg" : "";
-  return `<td class="num pts">${x.Pts}</td><td class="num">${x.J}</td><td class="num">${x.V}</td><td class="num hide-sm">${x.D}</td><td class="num ga${ga}">${signed(x.diff)}</td><td class="num hide-sm">${x.PM}</td><td class="num hide-sm">${x.PE}</td><td class="num hide-sm">${x.Rep}</td>`;
+  return `<td class="num pts">${x.Pts}</td><td class="num">${x.J}</td><td class="num">${x.V}</td><td class="num hide-sm">${x.D}</td><td class="num ga${ga}">${signed(x.diff)}</td><td class="num sets">${x.SG}–${x.SP}</td><td class="num hide-sm">${x.PM}</td><td class="num hide-sm">${x.PE}</td><td class="num hide-sm">${x.Rep}</td>`;
 }
 function rankHead(who) {
-  return `<thead><tr><th scope="col">#</th><th scope="col" class="mv" title="Places gagnées ou perdues depuis la manche précédente"><span aria-hidden="true">Évol.</span><span class="sr">Évolution</span></th><th scope="col">${who}</th><th scope="col" class="num">Pts</th><th scope="col" class="num" title="Matchs joués">J</th><th scope="col" class="num" title="Victoires">V</th><th scope="col" class="num hide-sm" title="Défaites">D</th><th scope="col" class="num" title="Goal-average : points marqués moins points encaissés">GA</th><th scope="col" class="num hide-sm" title="Points marqués">Marqués</th><th scope="col" class="num hide-sm" title="Points encaissés">Encaissés</th><th scope="col" class="num hide-sm">Repos</th></tr></thead>`;
+  return `<thead><tr><th scope="col">#</th><th scope="col" class="mv" title="Places gagnées ou perdues depuis la manche précédente"><span aria-hidden="true">Évol.</span><span class="sr">Évolution</span></th><th scope="col">${who}</th><th scope="col" class="num">Pts</th><th scope="col" class="num" title="Matchs joués">J</th><th scope="col" class="num" title="Victoires">V</th><th scope="col" class="num hide-sm" title="Défaites">D</th><th scope="col" class="num" title="Goal-average : points marqués moins points encaissés">GA</th><th scope="col" class="num" title="Sets gagnés et perdus (ne comptent pas dans le classement)">Sets</th><th scope="col" class="num hide-sm" title="Points marqués">Marqués</th><th scope="col" class="num hide-sm" title="Points encaissés">Encaissés</th><th scope="col" class="num hide-sm">Repos</th></tr></thead>`;
 }
-const RANK_COLS = 11;
+const RANK_COLS = 12;
 function rankHint(extra) {
   const S = state.settings;
   return `<p class="hint">Victoire ${pl(S.winPts, "pt", "pts")}, défaite ${pl(S.lossPts, "pt", "pts")}${S.allowDraw ? ", nul " + pl(S.drawPts, "pt", "pts") : ""}. GA = goal-average : points marqués moins points encaissés. À égalité de points : goal-average, puis points marqués, puis ordre alphabétique. Touchez une ligne pour voir tous les matchs.${extra || ""}</p>`;
@@ -2535,7 +2543,7 @@ function teamMatchLines(tid) {
   return out;
 }
 function detailCell(x, lines) {
-  const sum = `${pl(x.V, "victoire", "victoires")} · ${pl(x.D, "défaite", "défaites")}${x.N ? " · " + pl(x.N, "nul", "nuls") : ""} · ${x.PM} points marqués, ${x.PE} encaissés · goal-average ${signed(x.diff)} · ${x.Rep} repos`;
+  const sum = `${pl(x.V, "victoire", "victoires")} · ${pl(x.D, "défaite", "défaites")}${x.N ? " · " + pl(x.N, "nul", "nuls") : ""} · ${x.PM} points marqués, ${x.PE} encaissés · goal-average ${signed(x.diff)} · ${pl(x.SG, "set gagné", "sets gagnés")}, ${x.SP} perdu${x.SP > 1 ? "s" : ""} · ${x.Rep} repos`;
   const list = lines.length ? `<ol class="mh">${lines.map(l => `<li><span class="mh-r">M${l.n}</span>${esc(l.text)}${l.res ? `<span class="res res-${l.res}">${l.res}</span>` : ""}</li>`).join("")}</ol>` : "";
   return `<td colspan="${RANK_COLS}"><p>${esc(sum)}</p>${list}</td>`;
 }
@@ -2612,10 +2620,10 @@ function viewTeamRanking() {
     const open = ui.open === x.id;
     let t = `<tr class="r-row${qual.has(x.id) ? " q" : ""}${x.active ? "" : " gone"}" data-act="rowtoggle" data-id="${x.id}" tabindex="0" aria-expanded="${open}">
       <td class="rk"><span>${x.rank}</span></td>${moveCell(moveOf(ctx, x, false))}
-      <td class="who">${esc(x.name)}<span class="srank srank-T">Éq. ${teamNum(x.id)}</span>${x.active ? "" : '<span class="gone-tag">ne joue plus</span>'}</td>
+      <td class="who">${esc(x.name)} <span class="srank srank-T">Éq. ${teamNum(x.id)}</span>${x.active ? "" : '<span class="gone-tag">ne joue plus</span>'}</td>
       ${statCells(x)}
     </tr><tr class="r-detail"${open ? "" : " hidden"}>${open ? detailCell(x, teamMatchLines(x.id).filter(l => l.n <= ctx.k)) : `<td colspan="${RANK_COLS}"></td>`}</tr>`;
-    if (i === cutAfter) t += `<tr class="cut"><td colspan="${RANK_COLS}">Finale : 1re équipe contre 2e</td></tr>`;
+    if (i === cutAfter) t += `<tr class="cut"><td colspan="${RANK_COLS}">${quals.length === 4 ? "Demi-finales : 1re contre 4e, 2e contre 3e" : "Finale : 1re équipe contre 2e"}</td></tr>`;
     return t;
   }).join("");
   h += `<div class="panel rank-panel"><div class="table-scroll"><table class="rank${ctx.prev ? "" : " no-mv"}">${rankHead("Équipe")}<tbody>${body}</tbody></table></div></div>`;
@@ -2652,7 +2660,7 @@ function viewRanking() {
     const open = ui.open === x.id;
     let t = `<tr class="r-row${qual.has(x.id) ? " q" : ""}${x.active ? "" : " gone"}" data-act="rowtoggle" data-id="${x.id}" tabindex="0" aria-expanded="${open}">
       <td class="rk"><span>${v === "all" ? x.rank : x.srank}</span></td>${moveCell(moveOf(ctx, x, v !== "all"))}
-      <td class="who"><span class="sexdot sexdot-${x.sex}" aria-hidden="true"></span>${esc(x.name)}${v === "all" ? `<span class="srank srank-${x.sex}">${x.sex}${x.srank}</span>` : ""}${x.active ? "" : '<span class="gone-tag">parti</span>'}</td>
+      <td class="who"><span class="sexdot sexdot-${x.sex}" aria-hidden="true"></span>${esc(x.name)}${v === "all" ? ` <span class="srank srank-${x.sex}">${x.sex}${x.srank}</span>` : ""}${x.active ? "" : '<span class="gone-tag">parti</span>'}</td>
       ${statCells(x)}
     </tr><tr class="r-detail"${open ? "" : " hidden"}>${open ? detailCell(x, playerMatchLines(x.id).filter(l => l.n <= ctx.k)) : `<td colspan="${RANK_COLS}"></td>`}</tr>`;
     if (i === cutAfter) t += `<tr class="cut"><td colspan="${RANK_COLS}">${cutLabel}</td></tr>`;
@@ -3507,13 +3515,13 @@ function rankText() {
   const ctx = rankContext(), after = " · après la manche " + ctx.k;
   if (ctx.teams) {
     return ["Classement des équipes" + after]
-      .concat(ctx.rows.map(x => `${x.rank}. ${x.name} (éq. ${teamNum(x.id)}) · ${pl(x.Pts, "pt", "pts")} · GA ${signed(x.diff)}${moveText(moveOf(ctx, x, false))}`)).join("\n");
+      .concat(ctx.rows.map(x => `${x.rank}. ${x.name} (éq. ${teamNum(x.id)}) · ${pl(x.Pts, "pt", "pts")} · GA ${signed(x.diff)} · sets ${x.SG}–${x.SP}${moveText(moveOf(ctx, x, false))}`)).join("\n");
   }
   const v = ui.rank;
   const list = v === "all" ? ctx.rows : ctx.rows.filter(x => x.sex === v);
   const title = v === "all" ? "Classement mixte" : v === "H" ? "Classement hommes" : "Classement femmes";
   return [title + after]
-    .concat(list.map(x => `${v === "all" ? x.rank : x.srank}. ${x.name} · ${pl(x.Pts, "pt", "pts")} · GA ${signed(x.diff)}${moveText(moveOf(ctx, x, v !== "all"))}`)).join("\n");
+    .concat(list.map(x => `${v === "all" ? x.rank : x.srank}. ${x.name} · ${pl(x.Pts, "pt", "pts")} · GA ${signed(x.diff)} · sets ${x.SG}–${x.SP}${moveText(moveOf(ctx, x, v !== "all"))}`)).join("\n");
 }
 function allScoresText() {
   const parts = [];

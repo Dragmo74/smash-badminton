@@ -138,6 +138,14 @@ ok(stS.settings.setsToWin === 2, "ancien état sans réglage : 2 sets gagnants")
 ok(stS.rounds[0].matches[0].sa === null && stS.rounds[0].matches[0].sets[2][1] === 21, "normalizeState garde les sets et vide sa / sb");
 const rS = L.computeStandings(stS), rA = rS.find(x => x.id === "p1"), rB = rS.find(x => x.id === "p2");
 ok(rB.V === 1 && rB.Pts === 3 && rA.D === 1 && rA.PM === 58 && rA.PE === 47 && rB.diff === -11 && rS[0].id === "p2", "classement en sets");
+ok(rA.SG === 1 && rA.SP === 2 && rB.SG === 2 && rB.SP === 1, "sets gagnés et perdus au classement");
+// Les sets s'affichent mais ne comptent pas : à points, différence et points marqués égaux, le prénom départage
+const stSet = L.normalizeState({ players: ["Zoé", "Alix", "Bea", "Caro"].map((n, i) => ({ id: "p" + (i + 1), name: n })), rounds: [{ rest: [], matches: [
+  { court: 1, a: ["p1"], b: ["p3"], sets: [[21, 10], [21, 11], [null, null]] },
+  { court: 2, a: ["p2"], b: ["p4"], sets: [[21, 0], [0, 21], [21, 0]] }] }] });
+const rSet = L.computeStandings(stSet);
+ok(rSet[0].name === "Alix" && rSet[0].SG === 2 && rSet[0].SP === 1 && rSet[1].name === "Zoé" && rSet[1].SP === 0, "les sets ne changent pas le classement");
+ok(L.computeStandings(L.normalizeState({ players: [{ id: "p1", name: "A" }, { id: "p2", name: "B" }], rounds: [{ rest: [], matches: [{ court: 1, a: ["p1"], b: ["p2"], sa: 21, sb: 15 }] }], settings: { setsToWin: 1 } })).find(x => x.id === "p1").SG === 1, "un match en un set compte pour un set");
 ok(L.normalizeState({ players: [{ id: "p1", name: "A" }, { id: "p2", name: "B" }], rounds: [{ rest: [], matches: [{ court: 1, a: ["p1"], b: ["p2"], sets: [[null, null]] }] }], settings: { setsToWin: 1 } }).rounds[0].matches[0].sets === undefined, "sets vides retirés");
 ok(L.normalizeState({ settings: { setsToWin: 1 } }).settings.setsToWin === 1 && L.emptyState().settings.setsToWin === 2, "réglage setsToWin");
 // Mélange : un match en un set et un en sets dans la même manche, équipes fixes
