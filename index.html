@@ -593,36 +593,103 @@ tr.r-row[aria-expanded="true"] td { background: var(--surface-2); border-bottom-
 .mv-new { color: var(--link); font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
 .rank td.ga-pos { color: var(--ok); }
 /* ---------- Podium et classement final ---------- */
-.podium-box { display: grid; gap: 14px; padding: 16px 16px 14px; }
-/* Podium en 3D (CSS seulement) : chaque marche est un bloc (face avant, dessus, côtés) vu d'un peu au-dessus */
+/* Une scène sombre (projecteurs, confettis) avec un podium en 3D en CSS seulement : chaque marche est un bloc
+   (face avant, dessus, côtés) vu d'un peu au-dessus, en or, argent et bronze. Sous la scène, la suite du classement. */
+.podium-box { padding: 0; overflow: hidden; }
+.pod-stage {
+  position: relative; isolation: isolate; overflow: hidden;
+  padding: 16px 14px 18px; color: #fff;
+  background:
+    radial-gradient(ellipse 55% 60% at 50% 0%, rgba(255, 226, 140, .30), transparent 70%),
+    radial-gradient(ellipse 80% 45% at 50% 100%, rgba(242, 194, 48, .16), transparent 70%),
+    linear-gradient(to bottom, #0B1310, #12241C 55%, #183A2B);
+}
+/* Projecteurs : deux faisceaux qui tombent des coins hauts sur la première marche */
+.pod-stage::before, .pod-stage::after {
+  content: ""; position: absolute; z-index: -1; top: -30px; width: 46%; height: 115%; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(255, 240, 190, .26), rgba(255, 240, 190, 0) 85%);
+  clip-path: polygon(46% 0, 54% 0, 100% 100%, 0 100%); filter: blur(6px); mix-blend-mode: screen;
+}
+.pod-stage::before { left: 2%; transform-origin: 50% 0; transform: rotate(-24deg); }
+.pod-stage::after { right: 2%; transform-origin: 50% 0; transform: rotate(24deg); }
+.pod-head { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 0 4px; }
+.pod-head .h-section { margin: 0; color: #fff; letter-spacing: .14em; }
+.pod-head::before, .pod-head::after { content: ""; flex: 0 1 46px; height: 1px; background: linear-gradient(to right, transparent, rgba(242, 194, 48, .8)); }
+.pod-head::after { transform: scaleX(-1); }
 .podium {
-  list-style: none; margin: 0; padding: 4px 6px 0;
+  position: relative; list-style: none; margin: 0; padding: 4px 6px 0;
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 12px;
   perspective: 560px; perspective-origin: 50% -130%; transform-style: preserve-3d;
-  background: radial-gradient(ellipse 60% 100% at 50% 100%, color-mix(in srgb, black 22%, transparent), transparent 70%) no-repeat 50% 100% / 100% 22px;
+  background: radial-gradient(ellipse 60% 100% at 50% 100%, rgba(0, 0, 0, .55), transparent 70%) no-repeat 50% 100% / 100% 22px;
 }
 .pod { display: flex; flex-direction: column; min-width: 0; text-align: center; transform-style: preserve-3d; }
-.pod-who { display: grid; gap: 2px; padding-bottom: 28px; transform: translateZ(18px); }
-.pod-names { font-weight: 700; font-size: 14.5px; line-height: 1.2; overflow-wrap: anywhere; }
+.pod-who { display: grid; justify-items: center; gap: 3px; padding-bottom: 42px; transform: translateZ(18px); }
+.pod-names { font-weight: 700; font-size: 14.5px; line-height: 1.2; overflow-wrap: anywhere; color: #fff; text-shadow: 0 1px 8px rgba(0, 0, 0, .6); }
 .pod-1 .pod-names { font-size: 16px; }
-.pod-team { font-size: 10.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
-.pod-wait { font-size: 12.5px; color: var(--muted); }
-.pod-1 { --pc: var(--shuttle); --pc-ink: var(--shuttle-ink); --h: 104px; }
-.pod-2 { --pc: color-mix(in srgb, var(--muted) 42%, var(--surface)); --pc-ink: var(--ink); --h: 78px; }
-.pod-3 { --pc: color-mix(in srgb, #B8743A 62%, var(--surface)); --pc-ink: var(--ink); --h: 58px; }
+.pod-team { font-size: 10.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: rgba(255, 255, 255, .62); }
+.pod-wait { font-size: 12.5px; color: rgba(255, 255, 255, .7); }
+/* Couleurs des métaux : face avant (dégradé brillant), dessus, côtés, encre du chiffre */
+.pod-1 { --h: 104px; --m1: #FFF0A8; --m2: #F2C230; --m3: #B8860B; --m4: #F7D25A; --top: #FFE27A; --side: #8A6408; }
+.pod-2 { --h: 78px; --m1: #FFFFFF; --m2: #C9D0D5; --m3: #8A949B; --m4: #E1E6E9; --top: #EEF1F3; --side: #66707A; }
+.pod-3 { --h: 58px; --m1: #FFD2A6; --m2: #CD8A4E; --m3: #8B5225; --m4: #DFA06A; --top: #EDB27E; --side: #6A3D1A; }
+/* Médaille avec son ruban, au-dessus des noms ; la couronne en plus pour les vainqueurs */
+.pod-medal { position: relative; display: block; width: 34px; height: 46px; margin-bottom: 4px; }
+.pod-1 .pod-medal { width: 40px; height: 54px; }
+.pm-ribbon { position: absolute; left: 50%; top: 0; width: 22px; height: 22px; transform: translateX(-50%);
+  background: linear-gradient(to right, #1F7A52 0 33%, #fff 33% 67%, #1F7A52 67%); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%); }
+.pm-disc {
+  position: absolute; left: 0; right: 0; bottom: 0; aspect-ratio: 1; border-radius: 50%;
+  display: grid; place-items: center;
+  background: radial-gradient(circle at 32% 28%, var(--m1), var(--m2) 45%, var(--m3) 100%);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .45), inset 0 -3px 6px rgba(0, 0, 0, .25), 0 3px 10px rgba(0, 0, 0, .45);
+  font-family: var(--font-display); font-weight: 800; font-size: 19px; line-height: 1; color: rgba(40, 25, 0, .72); text-shadow: 0 1px 0 rgba(255, 255, 255, .55);
+}
+.pod-1 .pm-disc { font-size: 22px; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .5), inset 0 -3px 6px rgba(0, 0, 0, .25), 0 0 18px rgba(242, 194, 48, .65); }
+.pod-crown { display: block; width: 34px; height: 24px; margin-bottom: -2px; color: #F2C230; filter: drop-shadow(0 0 6px rgba(242, 194, 48, .8)); }
 .pod-block { --d: 34px; position: relative; height: var(--h); transform-style: preserve-3d; transform-origin: bottom; }
 .pb { position: absolute; display: block; }
 .pb-front {
-  inset: 0; transform: translateZ(calc(var(--d) / 2));
+  inset: 0; transform: translateZ(calc(var(--d) / 2)); overflow: hidden;
   display: grid; place-items: center;
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--pc) 88%, white), var(--pc) 40%, color-mix(in srgb, var(--pc) 86%, black));
-  color: var(--pc-ink); font-family: var(--font-display); font-weight: 800; font-size: 36px; line-height: 1;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, white 45%, transparent);
+  background: linear-gradient(160deg, var(--m1), var(--m2) 32%, var(--m3) 72%, var(--m4));
+  color: rgba(30, 20, 0, .62); text-shadow: 0 1px 0 rgba(255, 255, 255, .5), 0 -1px 0 rgba(0, 0, 0, .25);
+  font-family: var(--font-display); font-weight: 800; font-size: 40px; line-height: 1;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), inset 0 0 0 1px rgba(255, 255, 255, .18);
 }
-.pb-top { left: 0; right: 0; top: 0; height: var(--d); transform-origin: top; transform: translateZ(calc(var(--d) / -2)) rotateX(90deg); background: color-mix(in srgb, var(--pc) 62%, white); }
-.pb-left, .pb-right { top: 0; bottom: 0; width: var(--d); background: color-mix(in srgb, var(--pc) 66%, black); }
+.pod-1 .pb-front { font-size: 48px; }
+/* Reflet qui passe sur le métal */
+.pb-front::after {
+  content: ""; position: absolute; inset: -20% -60%;
+  background: linear-gradient(105deg, transparent 42%, rgba(255, 255, 255, .55) 50%, transparent 58%);
+  transform: translateX(-70%);
+}
+.pb-top { left: 0; right: 0; top: 0; height: var(--d); transform-origin: top; transform: translateZ(calc(var(--d) / -2)) rotateX(90deg); background: var(--top); }
+.pb-left, .pb-right { top: 0; bottom: 0; width: var(--d); background: linear-gradient(to bottom, var(--side), color-mix(in srgb, var(--side) 70%, black)); }
 .pb-right { left: 100%; transform-origin: left; transform: translateZ(calc(var(--d) / 2)) rotateY(90deg); }
 .pb-left { right: 100%; transform-origin: right; transform: translateZ(calc(var(--d) / 2)) rotateY(-90deg); }
+/* Confettis : 18 morceaux, placés et colorés un par un */
+.pod-confetti { position: absolute; inset: 0; z-index: 1; pointer-events: none; display: none; }
+.pod-confetti i { position: absolute; top: -14px; left: var(--x); width: 7px; height: 11px; border-radius: 1px; background: var(--c); opacity: 0; }
+.pod-confetti i:nth-child(3n) { width: 8px; height: 8px; border-radius: 50%; }
+.pod-confetti i:nth-child(4n+1) { width: 5px; height: 13px; }
+.pod-confetti i:nth-child(1) { --x: 6%; --c: #F2C230; --dl: .2s; --du: 3.4s; }
+.pod-confetti i:nth-child(2) { --x: 14%; --c: #fff; --dl: 1.1s; --du: 3.9s; }
+.pod-confetti i:nth-child(3) { --x: 21%; --c: #6FD3A2; --dl: .6s; --du: 3.1s; }
+.pod-confetti i:nth-child(4) { --x: 28%; --c: #FF8A6B; --dl: 1.6s; --du: 3.6s; }
+.pod-confetti i:nth-child(5) { --x: 35%; --c: #F2C230; --dl: .9s; --du: 4.2s; }
+.pod-confetti i:nth-child(6) { --x: 41%; --c: #7FB8FF; --dl: .1s; --du: 3.3s; }
+.pod-confetti i:nth-child(7) { --x: 47%; --c: #fff; --dl: 1.4s; --du: 3.8s; }
+.pod-confetti i:nth-child(8) { --x: 53%; --c: #F2C230; --dl: .4s; --du: 3.5s; }
+.pod-confetti i:nth-child(9) { --x: 59%; --c: #FF8A6B; --dl: 1.9s; --du: 3.2s; }
+.pod-confetti i:nth-child(10) { --x: 65%; --c: #6FD3A2; --dl: .7s; --du: 4s; }
+.pod-confetti i:nth-child(11) { --x: 71%; --c: #fff; --dl: .3s; --du: 3.7s; }
+.pod-confetti i:nth-child(12) { --x: 77%; --c: #F2C230; --dl: 1.2s; --du: 3.4s; }
+.pod-confetti i:nth-child(13) { --x: 83%; --c: #7FB8FF; --dl: .8s; --du: 4.1s; }
+.pod-confetti i:nth-child(14) { --x: 89%; --c: #FF8A6B; --dl: 1.7s; --du: 3.3s; }
+.pod-confetti i:nth-child(15) { --x: 95%; --c: #F2C230; --dl: .5s; --du: 3.8s; }
+.pod-confetti i:nth-child(16) { --x: 10%; --c: #F2C230; --dl: 2.2s; --du: 3.6s; }
+.pod-confetti i:nth-child(17) { --x: 50%; --c: #6FD3A2; --dl: 2.5s; --du: 3.2s; }
+.pod-confetti i:nth-child(18) { --x: 86%; --c: #fff; --dl: 2.4s; --du: 3.9s; }
 @media (prefers-reduced-motion: no-preference) {
   .pod-block { animation: pod-rise .7s cubic-bezier(.2, .8, .2, 1) both; }
   .pod-2 .pod-block { animation-delay: .15s; }
@@ -631,15 +698,30 @@ tr.r-row[aria-expanded="true"] td { background: var(--surface-2); border-bottom-
   .pod-1 .pod-who { animation-delay: .55s; }
   .pod-2 .pod-who { animation-delay: .65s; }
   .pod-3 .pod-who { animation-delay: .75s; }
+  .pb-front::after { animation: pod-shine 1.1s ease-in-out 1s both; }
+  .pod-1 .pb-front::after { animation: pod-shine-loop 3.2s ease-in-out 1s 3 both; }
+  .pod-1 .pod-medal { animation: pod-swing 2.6s ease-in-out 1.2s 3 alternate; transform-origin: 50% 0; }
+  .pod-confetti { display: block; }
+  .pod-confetti i { animation: pod-fall var(--du) linear var(--dl) 2; }
+  .pod-confetti i:nth-child(odd) { animation-name: pod-fall-b; }
+  .pod-stage::before { animation: pod-beam-l 5s ease-in-out infinite alternate; }
+  .pod-stage::after { animation: pod-beam-r 5s ease-in-out infinite alternate; }
 }
 @keyframes pod-rise { from { transform: scaleY(.05); } }
 @keyframes pod-fade { from { opacity: 0; } }
-.fplaces { list-style: none; margin: 0; padding: 0; display: grid; }
+@keyframes pod-shine { to { transform: translateX(70%); } }
+@keyframes pod-shine-loop { 35%, 100% { transform: translateX(70%); } }
+@keyframes pod-swing { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
+@keyframes pod-fall { 0% { opacity: 1; transform: translate(0, 0) rotate(0); } 100% { opacity: .9; transform: translate(26px, 330px) rotate(540deg); } }
+@keyframes pod-fall-b { 0% { opacity: 1; transform: translate(0, 0) rotate(0); } 100% { opacity: .9; transform: translate(-30px, 330px) rotate(-460deg); } }
+@keyframes pod-beam-l { from { transform: rotate(-28deg); } to { transform: rotate(-18deg); } }
+@keyframes pod-beam-r { from { transform: rotate(28deg); } to { transform: rotate(18deg); } }
+.fp-head { margin: 0; padding: 12px 16px 0; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.fplaces { list-style: none; margin: 0; padding: 2px 16px 10px; display: grid; }
 .fp { display: flex; align-items: baseline; gap: 10px; padding: 7px 0; border-top: 1px solid var(--rule); font-size: 14.5px; }
 .fp:first-child { border-top: 0; }
 .fp-rk { flex: none; min-width: 34px; font-family: var(--font-display); font-weight: 800; font-size: 17px; }
 .fp-who { flex: 1 1 auto; min-width: 0; }
-.fp-top .fp-who { font-weight: 700; }
 .fp-wait { flex: none; font-size: 12px; font-weight: 700; color: var(--muted); }
 .rank td.sets { color: var(--muted); font-size: 14px; }
 .rank td.ga-neg { color: var(--danger); }
@@ -2855,17 +2937,24 @@ function podiumKey() {
 function podiumSection() {
   const F = state.finals, list = podiumPlaces();
   if (!list) return "";
+  const onPodium = x => x.place <= 3 && x.sure;
   const step = n => {
     const xs = list.filter(x => x.place === n && x.sure);
     const who = xs.length ? xs.map(x => `<span class="pod-names">${esc(x.name)}</span><span class="pod-team">${esc(teamLabel(x.id))}</span>`).join("")
       : `<span class="pod-wait">${F.P ? "Match pour la 3e place à jouer" : "À jouer"}</span>`;
     const label = `${ordT(n)} place${xs.length > 1 ? " ex aequo" : ""} : ${xs.length ? xs.map(x => x.name).join(", ") : "à jouer"}`;
-    return `<li class="pod pod-${n}" aria-label="${esc(label)}"><div class="pod-who">${who}</div><div class="pod-block" aria-hidden="true"><span class="pb pb-top"></span><span class="pb pb-left"></span><span class="pb pb-right"></span><span class="pb pb-front">${n}</span></div></li>`;
+    const crown = n === 1 && xs.length ? '<svg class="pod-crown" viewBox="0 0 34 24" aria-hidden="true"><path fill="currentColor" d="M3 8l7 6 7-11 7 11 7-6-3 14H6z"/><circle cx="3" cy="7" r="2.4" fill="currentColor"/><circle cx="17" cy="2.6" r="2.4" fill="currentColor"/><circle cx="31" cy="7" r="2.4" fill="currentColor"/></svg>' : "";
+    const medal = xs.length ? `<span class="pod-medal" aria-hidden="true"><span class="pm-ribbon"></span><span class="pm-disc">${n}</span></span>` : "";
+    return `<li class="pod pod-${n}" aria-label="${esc(label)}"><div class="pod-who">${crown}${medal}${who}</div><div class="pod-block" aria-hidden="true"><span class="pb pb-top"></span><span class="pb pb-left"></span><span class="pb pb-right"></span><span class="pb pb-front">${n}</span></div></li>`;
   };
-  const rows = list.map(x => `<li class="fp${x.place <= 3 && x.sure ? " fp-top" : ""}"><span class="fp-rk">${ordT(x.place)}${x.tie ? " ex aequo" : ""}</span><span class="fp-who">${esc(x.name)} <span class="srank srank-T">Éq. ${teamNum(x.id)}</span></span>${x.sure ? "" : '<span class="fp-wait">à jouer</span>'}</li>`).join("");
-  return `<section class="panel podium-box" data-key="${esc(podiumKey())}"><h2 class="h-section">Classement final</h2>
-    <ol class="podium">${step(2)}${step(1)}${step(3)}</ol>
-    <ol class="fplaces">${rows}</ol></section>`;
+  /* Sous le podium, seulement ceux qui n'y sont pas (une 3e place encore à jouer reste dans la liste) */
+  const rest = list.filter(x => !onPodium(x));
+  const rows = rest.map(x => `<li class="fp"><span class="fp-rk">${ordT(x.place)}${x.tie ? " ex aequo" : ""}</span><span class="fp-who">${esc(x.name)} <span class="srank srank-T">Éq. ${teamNum(x.id)}</span></span>${x.sure ? "" : '<span class="fp-wait">à jouer</span>'}</li>`).join("");
+  const confetti = "<i></i>".repeat(18);
+  return `<section class="panel podium-box" data-key="${esc(podiumKey())}">
+    <div class="pod-stage"><div class="pod-confetti" aria-hidden="true">${confetti}</div><div class="pod-head"><h2 class="h-section">Classement final</h2></div>
+    <ol class="podium">${step(2)}${step(1)}${step(3)}</ol></div>
+    ${rest.length ? `<h3 class="fp-head">Suite du classement</h3><ol class="fplaces">${rows}</ol>` : ""}</section>`;
 }
 function redoSemiMatch(k) {
   const F = state.finals;
