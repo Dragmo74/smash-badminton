@@ -18,7 +18,7 @@ console.log("Syntaxe du script : OK");
 
 // 2) Logique pure
 const logic = script.split("/* LOGIC-START */")[1].split("/* LOGIC-END */")[0];
-const L = new Function(logic + "\nreturn { emptyState, normalizeState, normName, parseRoster, planFormat, generateRound, computeStandings, buildFinals, scoreState, scoreProblem, finalSeeds, makeFinal, finalWinner, drawPairs, teamFormat, activeTeams, computeTeamStandings, hybridFormat, makeGrandFinal, grandKinds, grandStale, matchScore, scoreText, hasScore, isSetsMatch, swapInRound, removeRoundMatch, addRestSingle };")();
+const L = new Function(logic + "\nreturn { emptyState, normalizeState, normName, parseRoster, planFormat, generateRound, computeStandings, buildFinals, scoreState, scoreProblem, finalSeeds, makeFinal, finalWinner, drawPairs, teamFormat, activeTeams, computeTeamStandings, hybridFormat, makeGrandFinal, grandKinds, grandStale, matchScore, scoreText, hasScore, isSetsMatch, swapInRound, removeRoundMatch, addRestSingle, swapTeamsInRound, addRestTeamMatch };")();
 
 // Générateur pseudo-aléatoire déterministe pour l'exemple
 function mulberry(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -161,6 +161,16 @@ const rr = { rest: [], matches: [{ court: 1, a: ["p1", "p2"], b: ["p3", "p4"] },
 ok(L.removeRoundMatch(rr, 1) && rr.rest.join() === "p5,p6" && rr.matches.map(m => m.court).join() === "1,2", "retirer un match : joueurs au repos, terrains renumérotés");
 ok(L.addRestSingle(rr, "p5", "p6") && rr.rest.length === 0 && rr.matches[2].a[0] === "p5" && rr.matches[2].court === 3, "simple avec deux joueurs au repos");
 ok(!L.addRestSingle(rr, "p5", "p6") && L.removeRoundMatch(rr, 0) && L.removeRoundMatch(rr, 0) && !L.removeRoundMatch(rr, 0), "au moins un match reste");
+// Équipes fixes : échanger des équipes entières, retirer un match, faire jouer deux équipes au repos
+const stF2 = { settings: { teamMode: "fixed" }, teams: [1, 2, 3, 4, 5, 6].map(i => ({ id: "t" + i, p: ["p" + (2 * i - 1), "p" + 2 * i] })).concat([{ id: "t7", p: ["p13"] }]) };
+const rF = { rest: ["p9", "p10"], rt: ["t5"], matches: [{ court: 1, a: ["p1", "p2"], b: ["p3", "p4"], ta: "t1", tb: "t2", sa: null, sb: null }, { court: 2, a: ["p5", "p6"], b: ["p7", "p8"], ta: "t3", tb: "t4", sa: null, sb: null }] };
+ok(L.swapTeamsInRound(stF2, rF, "t2", "t3") && rF.matches[0].tb === "t3" && rF.matches[0].b.join() === "p5,p6" && rF.matches[1].ta === "t2" && rF.matches[1].a.join() === "p3,p4", "équipes fixes : échange entre terrains");
+ok(L.swapTeamsInRound(stF2, rF, "t5", "t1") && rF.rt.join() === "t1" && rF.rest.join() === "p1,p2" && rF.matches[0].ta === "t5" && rF.matches[0].a.join() === "p9,p10", "équipes fixes : échange avec l'équipe au repos");
+ok(!L.swapTeamsInRound(stF2, rF, "t7", "t1") && !L.swapTeamsInRound(stF2, rF, "t1", "t9"), "équipes fixes : équipe incomplète ou inconnue refusée");
+ok(L.removeRoundMatch(rF, 1) && rF.rt.join() === "t1,t2,t4" && rF.rest.length === 6 && rF.matches.length === 1, "équipes fixes : match retiré, équipes au repos");
+ok(L.addRestTeamMatch(stF2, rF, "t1", "t2") && rF.rt.join() === "t4" && rF.rest.join() === "p7,p8" && rF.matches[1].ta === "t1" && rF.matches[1].b.join() === "p3,p4" && rF.matches[1].court === 2, "équipes fixes : deux équipes au repos jouent");
+const nF = L.normalizeState({ players: Array.from({ length: 13 }, (_, i) => ({ id: "p" + (i + 1), name: "J" + (i + 1) })), teams: stF2.teams, rounds: [rF], settings: { teamMode: "fixed" } });
+ok(nF.rounds[0].matches.length === 2 && nF.rounds[0].rt.join() === "t4", "équipes fixes : manche composée relue");
 console.log("Composer à la main : échanges, match retiré, simple ajouté, étiquettes de paires fixes.");
 console.log("2 sets gagnants : 2–0 et 2–1 terminés, 1–1 en attente du 3e set, set impossible ou 3e set en trop signalés, victoire au nombre de sets.");
 
